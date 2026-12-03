@@ -7,8 +7,16 @@ import 'storage_file.dart';
 
 const _channel = MethodChannel('app.wheresmymoney/ledger');
 
-Future<FileLedgerStore> _localStore() async =>
-    FileLedgerStore(await getApplicationSupportDirectory());
+Future<FileLedgerStore> _localStore() async {
+  if (Platform.isAndroid) {
+    final path = await _channel.invokeMethod<String>('getFilesDirectory');
+    if (path == null || path.isEmpty) {
+      throw StateError('Android app storage is unavailable');
+    }
+    return FileLedgerStore(Directory(path));
+  }
+  return FileLedgerStore(await getApplicationSupportDirectory());
+}
 
 Future<bool> readDarkMode() async => (await _localStore()).readDarkMode();
 Future<void> writeDarkMode(bool dark) async =>
