@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Your personal daily expense tracker.">
+  <meta name="theme-color" content="#3456df">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="My Money">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="icon" type="image/png" href="icons/wallet-logo.png">
+  <link rel="manifest" href="manifest.json">
+  <title>Where's My Money?</title>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background: white;
+    }
+
+    #startup {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+      padding: 24px;
+      background: white;
+      color: #17223b;
+      font: 700 clamp(19px, 6.2vw, 28px) / 1.18 system-ui, sans-serif;
+      letter-spacing: -.6px;
+      opacity: 1;
+      transition: opacity 220ms ease-out;
+    }
+
+    #startup.leaving {
+      opacity: 0;
+    }
+
+    .startup-brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      visibility: hidden;
+    }
+
+    #startup.ready .startup-brand {
+      visibility: visible;
+    }
+
+    #startup img {
+      flex: none;
+    }
+
+    .startup-title {
+      display: flex;
+      flex-wrap: wrap;
+      column-gap: 6px;
+    }
+
+    #startup.ready .startup-title span {
+      animation: startup-bounce 420ms ease-in-out 2 both;
+    }
+
+    #startup.ready .startup-title span:nth-child(2) {
+      animation-delay: 100ms;
+    }
+
+    #startup.ready .startup-title span:nth-child(3) {
+      animation-delay: 200ms;
+    }
+
+    @keyframes startup-bounce {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-8px); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #startup {
+        transition: none;
+      }
+
+      #startup.ready .startup-title span {
+        animation: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="startup" role="status" aria-label="Loading Where's My Money?">
+    <div class="startup-brand">
+      <img src="icons/wallet-logo.png" width="64" height="64" fetchpriority="high" alt="">
+      <span class="startup-title"><span>Where's</span> <span>My</span> <span>Money?</span></span>
+    </div>
+  </div>
+  <script src="storage.js"></script>
+  <script>
+    const startup = document.getElementById('startup');
+    const appReady = new Promise(resolve => {
+      window.finishMoneyStartup = resolve;
+    });
+    const logoReady = startup.querySelector('img').decode().then(() => true, () => false);
+    const logoTimeout = appReady.then(() => new Promise(resolve => {
+      setTimeout(() => resolve(false), 1500);
+    }));
+    const titleFinished = Promise.race([logoReady, logoTimeout]).then(ready => {
+      if (!ready) return;
+      startup.classList.add('ready');
+      const animations = startup.querySelector('.startup-title').getAnimations({subtree: true});
+      return Promise.allSettled(animations.map(animation => animation.finished));
+    });
+    const startupFinished = titleFinished.then(() => new Promise(resolve => {
+      setTimeout(resolve, 1000);
+    }));
+    Promise.all([appReady, startupFinished]).then(async () => {
+      startup.classList.add('leaving');
+      await Promise.allSettled(startup.getAnimations().map(animation => animation.finished));
+      startup.remove();
+    });
+
+    const iosWeb = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (iosWeb) {
+      // Keep WebKit from rubber-banding the entire Flutter view on a swipe.
+      document.addEventListener('touchmove', event => {
+        if (!event.cancelable || event.touches.length !== 1) return;
+        const path = event.composedPath();
+        const editing = path.some(element => element instanceof HTMLElement &&
+          (element.isContentEditable || element.matches('input, textarea, select')));
+        if (!editing && path.some(element => element.localName === 'flutter-view')) {
+          event.preventDefault();
+        }
+      }, {passive: false});
+    }
+
+    if ('serviceWorker' in navigator && window.isSecureContext) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('offline-worker.js', {updateViaCache: 'none'}).catch(() => {});
+      });
+    }
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

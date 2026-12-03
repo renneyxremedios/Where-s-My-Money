@@ -1,0 +1,24 @@
+workflows:
+  personal-iphone:
+    name: Personal iPhone with Today widget
+    instance_type: mac_mini_m2
+    environment:
+      flutter: 3.50.1
+      xcode: latest
+      ios_signing:
+        distribution_type: ad_hoc
+        bundle_identifier: app.wheresmymoney.personal
+    scripts:
+      - name: Check the app
+        script: |
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: Apply app and widget signing profiles
+        script: xcode-project use-profiles
+      - name: Build private iPhone package
+        script: |
+          flutter build ipa --release --export-options-plist="$HOME/export_options.plist"
+          test -d build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app/PlugIns/MoneyWidget.appex
+    artifacts:
+      - build/ios/ipa/*.ipa
