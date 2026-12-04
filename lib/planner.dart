@@ -149,11 +149,13 @@ class PlanForm extends StatefulWidget {
     required this.currency,
     required this.isIncome,
     this.existing,
+    this.categories = Category.values,
   });
 
   final LedgerCurrency currency;
   final bool isIncome;
   final PaymentSchedule? existing;
+  final List<Category> categories;
 
   @override
   State<PlanForm> createState() => _PlanFormState();
@@ -341,7 +343,7 @@ class _PlanFormState extends State<PlanForm> {
                           labelText: 'Category',
                         ),
                         items: [
-                          for (final option in Category.values)
+                          for (final option in widget.categories)
                             DropdownMenuItem(
                               value: option,
                               child: Text(option.label),

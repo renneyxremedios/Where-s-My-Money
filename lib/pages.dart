@@ -1,9 +1,15 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 import 'currency.dart';
 import 'design.dart';
+import 'expense_location.dart';
 import 'ledger.dart';
+
+const incomeColor = Color(0xFF48A860);
+const expenseColor = Color(0xFFFF2C2C);
 
 class ExpenseRows extends StatelessWidget {
   const ExpenseRows({
@@ -13,11 +19,13 @@ class ExpenseRows extends StatelessWidget {
     required this.edit,
     this.empty = 'No expenses yet',
     this.hint = 'Your saved expenses will appear here.',
+    this.openHistory,
   });
   final LedgerCurrency currency;
   final List<Expense> entries;
   final ValueChanged<Expense> edit;
   final String empty, hint;
+  final VoidCallback? openHistory;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -68,9 +76,19 @@ class ExpenseRows extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                subtitle: e.note.isEmpty
-                    ? null
-                    : Text(
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      e.time ?? 'Time not recorded',
+                      style: lettering(
+                        12,
+                        color: colors.onSurfaceVariant,
+                        weight: FontWeight.w400,
+                      ),
+                    ),
+                    if (e.note.isNotEmpty)
+                      Text(
                         e.category.label,
                         style: lettering(
                           12,
@@ -78,11 +96,37 @@ class ExpenseRows extends StatelessWidget {
                           weight: FontWeight.w400,
                         ),
                       ),
-                trailing: Text(
-                  currency.format(e.amount),
-                  style: lettering(15, weight: FontWeight.bold),
+                    if (e.location case final pin?)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          padding: EdgeInsets.zero,
+                          alignment: Alignment.centerLeft,
+                        ),
+                        onPressed:
+                            openHistory ?? () => openExpenseMap(context, pin),
+                        icon: const Icon(Icons.location_on_outlined, size: 16),
+                        label: Text(
+                          pin.name.isEmpty ? 'View pin' : pin.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          semanticsLabel: openHistory != null
+                              ? 'View location in History'
+                              : pin.name.isEmpty
+                              ? 'Open pin in Google Maps'
+                              : 'Open ${pin.name} in Google Maps',
+                        ),
+                      ),
+                  ],
                 ),
-                onTap: () => edit(e),
+                trailing: Text(
+                  '−${currency.format(e.amount)}',
+                  style: lettering(
+                    15,
+                    weight: FontWeight.bold,
+                    color: expenseColor,
+                  ),
+                ),
+                onTap: openHistory ?? () => edit(e),
               ),
             ],
           ),
@@ -92,8 +136,38 @@ class ExpenseRows extends StatelessWidget {
 }
 
 class QuickAdd extends StatelessWidget {
-  const QuickAdd({super.key, required this.add});
+  const QuickAdd({
+    super.key,
+    required this.add,
+    required this.custom,
+    required this.categories,
+  });
   final ValueChanged<Category> add;
+  final VoidCallback custom;
+  final List<Category> categories;
+
+  Widget categoryButton(Category category, String label, VoidCallback onTap) =>
+      InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          child: Column(
+            children: [
+              CategoryIcon(category, size: 45),
+              const SizedBox(height: 7),
+              Text(
+                label,
+                style: lettering(12),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) => Panel(
     child: Column(
@@ -101,26 +175,49 @@ class QuickAdd extends StatelessWidget {
       children: [
         Text('Quick add', style: lettering(17, weight: FontWeight.bold)),
         const SizedBox(height: 14),
-        Row(
-          children: [
-            for (final c in Category.values)
-              Expanded(
-                child: InkWell(
-                  onTap: () => add(c),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Column(
-                      children: [
-                        CategoryIcon(c, size: 45),
-                        const SizedBox(height: 7),
-                        Text(c.label, style: lettering(12)),
-                      ],
+        LayoutBuilder(
+          builder: (context, bounds) {
+            final buttonWidth = bounds.maxWidth / 4;
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context).copyWith(
+                      dragDevices: {
+                        ...ScrollConfiguration.of(context).dragDevices,
+                        PointerDeviceKind.mouse,
+                      },
+                    ),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const ClampingScrollPhysics(),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final category in categories.where(
+                            (c) => c != Category.other,
+                          ))
+                            SizedBox(
+                              width: buttonWidth,
+                              child: categoryButton(
+                                category,
+                                category.label,
+                                () => add(category),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-          ],
+                SizedBox(
+                  width: buttonWidth,
+                  child: categoryButton(Category.other, 'Custom', custom),
+                ),
+              ],
+            );
+          },
         ),
       ],
     ),
@@ -136,10 +233,11 @@ class TodayPage extends StatelessWidget {
     required this.add,
     required this.edit,
     required this.history,
+    required this.custom,
   });
   final Ledger ledger;
   final DateTime day;
-  final VoidCallback funds, history;
+  final VoidCallback funds, history, custom;
   final ValueChanged<Category> add;
   final ValueChanged<Expense> edit;
   @override
@@ -147,7 +245,11 @@ class TodayPage extends StatelessWidget {
     final entries = ledger.on(day);
     final card = SpendingCard(ledger: ledger, day: day, onFunds: funds),
         trend = TrendCard(ledger: ledger, day: day),
-        quick = QuickAdd(add: add);
+        quick = QuickAdd(
+          add: add,
+          custom: custom,
+          categories: ledger.categories,
+        );
     final activity = Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -167,6 +269,7 @@ class TodayPage extends StatelessWidget {
             currency: ledger.currency,
             entries: entries,
             edit: edit,
+            openHistory: history,
             empty: 'No expenses today',
             hint: 'Tap Add expense to record your first purchase.',
           ),
@@ -215,25 +318,65 @@ class TodayPage extends StatelessWidget {
 }
 
 class HistoryPage extends StatefulWidget {
-  const HistoryPage({super.key, required this.ledger, required this.edit});
+  const HistoryPage({
+    super.key,
+    required this.ledger,
+    required this.edit,
+    required this.editCredit,
+  });
   final Ledger ledger;
   final ValueChanged<Expense> edit;
+  final ValueChanged<IncomeCredit> editCredit;
   @override
   State<HistoryPage> createState() => _HistoryPageState();
 }
 
 class _HistoryPageState extends State<HistoryPage> {
   Category? filter;
+  bool moneyOnly = false;
+
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final grouped = <String, List<Expense>>{};
-    for (final e in widget.ledger.entries.where(
-      (e) => filter == null || e.category == filter,
-    )) {
-      (grouped[e.day] ??= []).add(e);
+    final ledger = widget.ledger;
+    final transactions =
+        <({String day, String? time, Expense? expense, IncomeCredit? credit})>[
+          if (!moneyOnly)
+            for (final expense in ledger.entries.where(
+              (e) => filter == null || e.category == filter,
+            ))
+              (
+                day: expense.day,
+                time: expense.time,
+                expense: expense,
+                credit: null,
+              ),
+          if (filter == null)
+            for (final credit in [...ledger.additions, ...ledger.income])
+              (
+                day: credit.day,
+                time: credit.time,
+                expense: null,
+                credit: credit,
+              ),
+        ]..sort((a, b) {
+          final date = b.day.compareTo(a.day);
+          return date == 0 ? (b.time ?? '').compareTo(a.time ?? '') : date;
+        });
+    final days = transactions.map((t) => t.day).toSet();
+    final spent = <String, int>{};
+    final received = <String, int>{};
+    for (final transaction in transactions) {
+      spent.update(
+        transaction.day,
+        (total) => total + (transaction.expense?.amount ?? 0),
+        ifAbsent: () => transaction.expense?.amount ?? 0,
+      );
+      received.update(
+        transaction.day,
+        (total) => total + (transaction.credit?.amount ?? 0),
+        ifAbsent: () => transaction.credit?.amount ?? 0,
+      );
     }
-    final days = grouped.keys.toList()..sort((a, b) => b.compareTo(a));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -241,16 +384,28 @@ class _HistoryPageState extends State<HistoryPage> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              for (final c in <Category?>[null, ...Category.values])
+              for (final c in <Category?>[null, ...ledger.categories])
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child: ChoiceChip(
                     label: Text(c?.label ?? 'All'),
-                    selected: filter == c,
-                    onSelected: (_) => setState(() => filter = c),
+                    selected: !moneyOnly && filter == c,
+                    onSelected: (_) => setState(() {
+                      filter = c;
+                      moneyOnly = false;
+                    }),
                     showCheckmark: false,
                   ),
                 ),
+              ChoiceChip(
+                label: const Text('Money in'),
+                selected: moneyOnly,
+                onSelected: (_) => setState(() {
+                  filter = null;
+                  moneyOnly = true;
+                }),
+                showCheckmark: false,
+              ),
             ],
           ),
         ),
@@ -258,11 +413,11 @@ class _HistoryPageState extends State<HistoryPage> {
         if (days.isEmpty)
           Panel(
             child: ExpenseRows(
-              currency: widget.ledger.currency,
+              currency: ledger.currency,
               entries: const [],
               edit: widget.edit,
-              empty: 'No matching expenses',
-              hint: 'Expenses appear here after you save them.',
+              empty: 'No matching transactions',
+              hint: 'Saved expenses and added money appear here.',
             ),
           ),
         for (final day in days)
@@ -272,27 +427,90 @@ class _HistoryPageState extends State<HistoryPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          DateFormat.yMMMEd().format(DateTime.parse(day)),
-                          style: lettering(15, weight: FontWeight.bold),
-                        ),
-                      ),
-                      Text(
-                        widget.ledger.currency.format(
-                          Ledger.total(grouped[day]!),
-                        ),
-                        style: lettering(13, color: colors.onSurfaceVariant),
-                      ),
-                    ],
+                  Text(
+                    DateFormat.yMMMEd().format(DateTime.parse(day)),
+                    style: lettering(15, weight: FontWeight.bold),
                   ),
                   const SizedBox(height: 6),
-                  ExpenseRows(
-                    currency: widget.ledger.currency,
-                    entries: grouped[day]!,
-                    edit: widget.edit,
+                  for (final transaction in transactions.where(
+                    (t) => t.day == day,
+                  )) ...[
+                    if (transaction !=
+                        transactions.firstWhere((t) => t.day == day))
+                      const Divider(height: 1),
+                    if (transaction.expense case final expense?)
+                      ExpenseRows(
+                        currency: ledger.currency,
+                        entries: [expense],
+                        edit: widget.edit,
+                      ),
+                    if (transaction.credit case final credit?)
+                      ListTile(
+                        onTap: () => widget.editCredit(credit),
+                        contentPadding: EdgeInsets.zero,
+                        leading: const CircleAvatar(
+                          backgroundColor: Color(0x1948A860),
+                          child: Icon(Icons.add_rounded, color: incomeColor),
+                        ),
+                        title: Text(credit.title, style: lettering(15)),
+                        subtitle: Text(
+                          credit.time ?? 'Time not recorded',
+                          style: lettering(
+                            12,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                            weight: FontWeight.w400,
+                          ),
+                        ),
+                        trailing: Text(
+                          '+${ledger.currency.format(credit.amount)}',
+                          style: lettering(
+                            15,
+                            weight: FontWeight.bold,
+                            color: incomeColor,
+                          ),
+                        ),
+                      ),
+                  ],
+                  const Divider(height: 24),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(
+                          color: Theme.of(context).colorScheme.outlineVariant,
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 10,
+                        ),
+                        child: Wrap(
+                          spacing: 12,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text('Total', style: lettering(13)),
+                            if (received[day]! > 0 || spent[day] == 0)
+                              Text(
+                                '+${ledger.currency.format(received[day]!)}',
+                                style: lettering(13, color: incomeColor),
+                              ),
+                            if (spent[day]! > 0)
+                              Text(
+                                '−${ledger.currency.format(spent[day]!)}',
+                                style: lettering(13, color: expenseColor),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -327,10 +545,10 @@ class _InsightsPageState extends State<InsightsPage> {
     );
     final total = Ledger.total(entries);
     final amounts = {
-      for (final c in Category.values)
+      for (final c in widget.ledger.categories)
         c: Ledger.total(entries.where((e) => e.category == c)),
     };
-    final cats = Category.values.toList()
+    final cats = widget.ledger.categories.toList()
       ..sort((a, b) => amounts[b]!.compareTo(amounts[a]!));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

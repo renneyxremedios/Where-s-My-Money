@@ -113,7 +113,10 @@ void main() {
     );
     await finishStartup(tester);
 
-    final scrollable = find.byType(Scrollable);
+    final scrollable = find.byWidgetPredicate(
+      (widget) =>
+          widget is Scrollable && widget.axisDirection == AxisDirection.down,
+    );
     final logo = find.byType(BrandIcon);
     final settings = find.byTooltip('Settings');
     final logoPosition = tester.getTopLeft(logo);
@@ -183,6 +186,138 @@ void main() {
     expect(restored.balance, 10101);
     expect(LedgerCurrency.usd.format(-125050), r'−US$1,250.50');
   });
+  test('Timed cash additions survive backups without counting twice', () {
+    final opening = const Ledger().addFunds(0, at: DateTime(2026, 12, 4, 9));
+    final ledger = opening.addFunds(
+      5000,
+      at: DateTime(2026, 12, 4, 10, 12, 34),
+    );
+    final restored = Ledger.decode(ledger.encode())
+        .withCurrency(LedgerCurrency.usd);
+    expect(restored.balance, 5000);
+    expect(restored.additions.map((e) => e.amount), [5000, 0]);
+    expect(restored.additions.first.time, '10:12:34');
+    expect(opening.additions.single.title, 'Starting balance');
+    expect(() => decodeTime('25:00:00'), throwsFormatException);
+  });
+  test('Edit and delete duplicate cash additions independently', () {
+    final at = DateTime(2026, 12, 4, 10);
+    var ledger = Ledger.decode(
+      const Ledger()
+          .addFunds(0, at: at)
+          .addFunds(5000, at: at)
+          .addFunds(5000, at: at)
+          .encode(),
+    );
+    final untouched = ledger.additions[1];
+    ledger = ledger.changeCredit(
+      ledger.additions.first,
+      const IncomeCredit('Refund', 7000, '2026-12-03', time: '09:05:00'),
+    );
+    expect(ledger.balance, 12000);
+    expect(ledger.additions[1], same(untouched));
+    ledger = Ledger.decode(ledger.encode());
+    ledger = ledger.changeCredit(ledger.additions.first, null);
+    expect(ledger.balance, 5000);
+    expect(ledger.additions, hasLength(2));
+    final withIncome = Ledger(
+      funds: ledger.funds,
+      additions: ledger.additions,
+      income: const [IncomeCredit('Salary', 10000, '2026-12-04')],
+    );
+    expect(
+      withIncome
+          .changeCredit(
+            withIncome.income.single,
+            const IncomeCredit('Salary', 20000, '2026-12-04'),
+          )
+          .balance,
+      25000,
+    );
+  });
+  test(
+    'Custom categories survive storage and retain distinct spending totals',
+    () {
+      final health = Category.custom('Health');
+      var ledger = const Ledger()
+          .withCustomCategory(health)
+          .withExpense(
+            Expense(
+              id: 'health',
+              amount: 8000,
+              category: health,
+              note: '',
+              day: '2026-12-04',
+              counted: false,
+            ),
+          );
+      ledger = Ledger.decode(ledger.encode()).withCurrency(LedgerCurrency.usd);
+      expect(ledger.categories, contains(Category.custom('Health')));
+      expect(ledger.entries.single.category, health);
+      expect(ledger.entries.single.category.label, 'Health');
+      expect(
+        () => ledger.withCustomCategory(Category.custom('health')),
+        throwsFormatException,
+      );
+      expect(() => Category.custom('  '), throwsFormatException);
+    },
+  );
+  test('Category icons restore on their expenses and older category lists load', () {
+    final health = Category.custom('Health', symbol: CategorySymbol.health);
+    final ledger = const Ledger()
+        .withCustomCategory(health)
+        .withExpense(
+          Expense(
+            id: 'health-icon',
+            amount: 100,
+            category: health,
+            note: '',
+            day: '2026-12-04',
+            counted: false,
+          ),
+        );
+    final restored = Ledger.decode(ledger.encode());
+    expect(categorySymbols, hasLength(30));
+    expect(restored.entries.single.category.symbol, CategorySymbol.health);
+    expect(restored.customCategories.single.symbol, CategorySymbol.health);
+    final legacy = Ledger.decode(
+      '{"version":1,"currency":"PHP","funds":null,"expenses":[],"customCategories":["custom:Health"]}',
+    );
+    expect(legacy.customCategories.single.symbol, CategorySymbol.label);
+    const png =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXWQAAAAASUVORK5CYII=';
+    final photo = Category.custom('Photo', image: png);
+    final photos = Ledger.decode(
+      const Ledger().withCustomCategory(photo).encode(),
+    );
+    expect(photos.customCategories.single.image, png);
+    expect(
+      () => Category.custom('Bad image', image: 'aGVsbG8='),
+      throwsFormatException,
+    );
+  });
+  test('Expense pins survive backups and leave older entries readable', () {
+    const expense = Expense(
+      id: 'pinned',
+      amount: 900,
+      category: Category.food,
+      note: '',
+      day: '2026-12-04',
+      counted: false,
+      location: ExpenseLocation(-33.8688, 151.2093, name: 'Market'),
+    );
+    final ledger = Ledger.decode(const Ledger(entries: [expense]).encode());
+    final pin = ledger.entries.single.location!;
+    expect(pin.latitude, -33.8688);
+    expect(pin.longitude, 151.2093);
+    expect(pin.name, 'Market');
+    final legacy = expense.toJson()..remove('location');
+    expect(Expense.decode(legacy).toJson(), legacy);
+    expect(
+      () => ExpenseLocation.decode({'latitude': 91, 'longitude': 0}),
+      throwsFormatException,
+    );
+  });
   testWidgets('Record a purchase and inspect the persisted totals on a phone', (
     tester,
   ) async {
@@ -247,7 +382,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(Ledger.decode(data!).currency, LedgerCurrency.usd);
     expect(Ledger.decode(data!).balance, 95000);
-    expect(find.text(r'US$50'), findsNWidgets(2));
+    expect(find.text('−US\$50'), findsNWidgets(2));
 
     await tester.tap(find.text('Coffee'));
     await tester.pumpAndSettle();

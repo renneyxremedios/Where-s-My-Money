@@ -1,4 +1,5 @@
 import 'dart:async' show Timer;
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -44,9 +45,24 @@ ThemeData _moneyTheme(Brightness brightness) {
     dividerColor: colors.outlineVariant,
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        minimumSize: const Size(0, 47),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-        textStyle: lettering(14),
+        minimumSize: const Size(0, 40),
+        shape: const StadiumBorder(),
+        textStyle: const TextStyle(
+          fontFamily: 'DM Sans',
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
+        ),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, 40),
+        shape: const StadiumBorder(),
+        textStyle: const TextStyle(
+          fontFamily: 'DM Sans',
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
+        ),
       ),
     ),
     bottomSheetTheme: BottomSheetThemeData(
@@ -75,30 +91,79 @@ TextStyle lettering(
   height: 1.18,
 );
 
+const categorySymbols = <CategorySymbol, ({IconData icon, String label})>{
+  CategorySymbol.label: (icon: Icons.label_outline_rounded, label: 'Label'),
+  CategorySymbol.heart: (icon: Icons.favorite_outline_rounded, label: 'Heart'),
+  CategorySymbol.health: (
+    icon: Icons.medical_services_outlined,
+    label: 'Health',
+  ),
+  CategorySymbol.home: (icon: Icons.home_outlined, label: 'Home'),
+  CategorySymbol.rent: (icon: Icons.apartment_rounded, label: 'Rent'),
+  CategorySymbol.utilities: (
+    icon: Icons.lightbulb_outline_rounded,
+    label: 'Utilities',
+  ),
+  CategorySymbol.phone: (icon: Icons.phone_android_rounded, label: 'Phone'),
+  CategorySymbol.internet: (icon: Icons.wifi_rounded, label: 'Internet'),
+  CategorySymbol.education: (icon: Icons.school_outlined, label: 'Education'),
+  CategorySymbol.book: (icon: Icons.menu_book_rounded, label: 'Books'),
+  CategorySymbol.work: (icon: Icons.work_outline_rounded, label: 'Work'),
+  CategorySymbol.fitness: (
+    icon: Icons.fitness_center_rounded,
+    label: 'Fitness',
+  ),
+  CategorySymbol.coffee: (icon: Icons.coffee_rounded, label: 'Coffee'),
+  CategorySymbol.restaurant: (icon: Icons.restaurant_rounded, label: 'Dining'),
+  CategorySymbol.groceries: (
+    icon: Icons.local_grocery_store_outlined,
+    label: 'Groceries',
+  ),
+  CategorySymbol.car: (icon: Icons.directions_car_outlined, label: 'Car'),
+  CategorySymbol.fuel: (icon: Icons.local_gas_station_outlined, label: 'Fuel'),
+  CategorySymbol.flight: (icon: Icons.flight_rounded, label: 'Flights'),
+  CategorySymbol.travel: (icon: Icons.luggage_outlined, label: 'Travel'),
+  CategorySymbol.hotel: (icon: Icons.hotel_outlined, label: 'Hotel'),
+  CategorySymbol.pet: (icon: Icons.pets_rounded, label: 'Pets'),
+  CategorySymbol.gift: (icon: Icons.card_giftcard_rounded, label: 'Gifts'),
+  CategorySymbol.entertainment: (icon: Icons.movie_outlined, label: 'Movies'),
+  CategorySymbol.music: (icon: Icons.music_note_outlined, label: 'Music'),
+  CategorySymbol.gaming: (icon: Icons.sports_esports_outlined, label: 'Gaming'),
+  CategorySymbol.clothing: (icon: Icons.checkroom_rounded, label: 'Clothing'),
+  CategorySymbol.beauty: (icon: Icons.spa_outlined, label: 'Beauty'),
+  CategorySymbol.tools: (icon: Icons.build_outlined, label: 'Tools'),
+  CategorySymbol.savings: (icon: Icons.savings_outlined, label: 'Savings'),
+  CategorySymbol.tech: (icon: Icons.computer_rounded, label: 'Tech'),
+};
+
 extension CategoryDesign on Category {
   String get label => switch (this) {
     Category.food => 'Food',
     Category.transport => 'Transport',
     Category.shopping => 'Shopping',
     Category.other => 'Other',
+    _ => customName,
   };
   IconData get icon => switch (this) {
     Category.food => Icons.restaurant_rounded,
     Category.transport => Icons.directions_transit_rounded,
     Category.shopping => Icons.shopping_bag_outlined,
     Category.other => Icons.more_horiz_rounded,
+    _ => categorySymbols[symbol]!.icon,
   };
   Color get tint => switch (this) {
     Category.food => const Color(0xffffeddc),
     Category.transport => const Color(0xffddf2e9),
     Category.shopping => const Color(0xffeee6ff),
     Category.other => const Color(0xffe2edff),
+    _ => const Color(0xffe2edff),
   };
   Color get accent => switch (this) {
     Category.food => const Color(0xffae591e),
     Category.transport => const Color(0xff247151),
     Category.shopping => const Color(0xff8054b5),
     Category.other => const Color(0xff4266af),
+    _ => const Color(0xff4266af),
   };
 }
 
@@ -111,7 +176,19 @@ class CategoryIcon extends StatelessWidget {
     width: size,
     height: size,
     decoration: BoxDecoration(color: category.tint, shape: BoxShape.circle),
-    child: Icon(category.icon, size: size * .5, color: category.accent),
+    child: category.image == null
+        ? Icon(category.icon, size: size * .5, color: category.accent)
+        : ClipOval(
+            child: Image.memory(
+              base64Decode(category.image!),
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) =>
+                  Icon(category.icon, size: size * .5, color: category.accent),
+            ),
+          ),
   );
 }
 

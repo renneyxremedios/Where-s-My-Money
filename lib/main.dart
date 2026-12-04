@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 import 'currency.dart';
+import 'category_form.dart';
 import 'design.dart';
 import 'forms.dart';
 import 'ledger.dart';
@@ -278,6 +279,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
         currency: before.currency,
         expense: existing,
         initialCategory: category,
+        categories: before.categories,
         counted: before.funds != null,
       ),
     );
@@ -310,6 +312,53 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> editCredit(IncomeCredit credit) async {
+    final before = ledger!, expected = raw;
+    final result = await entry<Object>(
+      EntryForm(
+        currency: before.currency,
+        counted: false,
+        credit: credit,
+        allowZero: before.additions.contains(credit),
+      ),
+    );
+    if (!mounted || result == null) return;
+    try {
+      await commit(
+        before.changeCredit(credit, result is IncomeCredit ? result : null),
+        expected,
+      );
+    } on FormatException catch (error) {
+      notice(error.message);
+    }
+  }
+
+  Future<void> customCategory() async {
+    final selected = await showDialog<Category>(
+      context: context,
+      builder: (_) => CategoryForm(
+        validate: (name) {
+          try {
+            ledger!.withCustomCategory(Category.custom(name));
+            return null;
+          } on FormatException catch (error) {
+            return error.message;
+          }
+        },
+      ),
+    );
+    if (selected == null || !mounted) return;
+    final before = ledger!, expected = raw;
+    try {
+      await commit(before.withCustomCategory(selected), expected);
+      if (mounted && ledger!.categories.contains(selected)) {
+        await expense(category: selected);
+      }
+    } on FormatException catch (error) {
+      notice(error.message);
+    }
+  }
+
   Future<void> plan({required bool isIncome, PaymentSchedule? existing}) async {
     final before = ledger!, expected = raw;
     final result = await Navigator.of(context).push<PlanEdit>(
@@ -318,6 +367,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
         builder: (_) => PlanForm(
           currency: before.currency,
           isIncome: isIncome,
+          categories: before.categories,
           existing: existing,
         ),
       ),
@@ -513,12 +563,14 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
           day: today,
           funds: funds,
           add: (c) => expense(category: c),
+          custom: customCategory,
           edit: (e) => expense(existing: e),
           history: () => setState(() => tab = 1),
         ),
         1 => HistoryPage(
           ledger: current,
           edit: (e) => expense(existing: e),
+          editCredit: editCredit,
         ),
         2 => InsightsPage(ledger: current, day: today),
         _ => PlansPage(

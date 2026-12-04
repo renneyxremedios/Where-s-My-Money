@@ -7,6 +7,7 @@ import 'amount_keypad.dart';
 import 'currency.dart';
 import 'ledger.dart';
 import 'design.dart';
+import 'expense_location.dart';
 
 bool get useFullScreenEntry =>
     kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
@@ -62,10 +63,14 @@ class EntryForm extends StatefulWidget {
     this.initialCategory,
     this.fundsTitle,
     this.allowZero = false,
+    this.credit,
+    this.categories = Category.values,
     required this.currency,
     required this.counted,
   });
   final Expense? expense;
+  final IncomeCredit? credit;
+  final List<Category> categories;
   final Category? initialCategory;
   final String? fundsTitle;
   final LedgerCurrency currency;
@@ -76,39 +81,60 @@ class EntryForm extends StatefulWidget {
 
 class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
   final noteFocus = FocusNode();
+  final placeFocus = FocusNode();
   final amountDisplay = GlobalKey();
   late bool keypadOpen = useFullScreenEntry;
   late final amount = TextEditingController(
-    text: widget.expense == null ? '' : inputAmount(widget.expense!.amount),
+    text: widget.credit != null
+        ? inputAmount(widget.credit!.amount)
+        : widget.expense == null
+        ? ''
+        : inputAmount(widget.expense!.amount),
   );
-  late final note = TextEditingController(text: widget.expense?.note ?? '');
+  late final note = TextEditingController(
+    text: widget.credit?.title ?? widget.expense?.note ?? '',
+  );
+  late ExpenseLocation? location = widget.expense?.location;
+  late final placeName = TextEditingController(text: location?.name ?? '');
+  bool findingLocation = false;
+  String? locationError;
   late Category category =
       widget.expense?.category ?? widget.initialCategory ?? Category.food;
-  late DateTime day = widget.expense == null
+  late DateTime day = widget.credit != null
+      ? DateTime.parse(widget.credit!.day)
+      : widget.expense == null
       ? dayOf(DateTime.now())
       : DateTime.parse(widget.expense!.day);
   String? error;
+  late String? time = widget.credit != null
+      ? widget.credit!.time
+      : widget.expense == null
+      ? timeKey(DateTime.now())
+      : widget.expense!.time;
 
   @override
   void initState() {
     super.initState();
     if (useFullScreenEntry) {
       WidgetsBinding.instance.addObserver(this);
-      noteFocus.addListener(hideKeypadForNote);
+      noteFocus.addListener(hideKeypadForText);
+      placeFocus.addListener(hideKeypadForText);
     }
   }
 
   @override
   void didChangeMetrics() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !noteFocus.hasFocus) return;
-      final field = noteFocus.context;
+      if (!mounted) return;
+      final focus = placeFocus.hasFocus ? placeFocus : noteFocus;
+      if (!focus.hasFocus) return;
+      final field = focus.context;
       if (field != null) Scrollable.ensureVisible(field, alignment: 0.25);
     });
   }
 
-  void hideKeypadForNote() {
-    if (noteFocus.hasFocus && keypadOpen) {
+  void hideKeypadForText() {
+    if ((noteFocus.hasFocus || placeFocus.hasFocus) && keypadOpen) {
       setState(() => keypadOpen = false);
       didChangeMetrics();
     }
@@ -118,6 +144,8 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
   void dispose() {
     if (useFullScreenEntry) WidgetsBinding.instance.removeObserver(this);
     noteFocus.dispose();
+    placeFocus.dispose();
+    placeName.dispose();
     amount.dispose();
     note.dispose();
     super.dispose();
@@ -125,6 +153,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
 
   void openKeypad() {
     noteFocus.unfocus();
+    placeFocus.unfocus();
     setState(() => keypadOpen = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final display = amountDisplay.currentContext;
@@ -154,7 +183,23 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> pinLocation() async {
+    setState(() {
+      findingLocation = true;
+      locationError = null;
+    });
+    try {
+      final pin = await currentExpenseLocation();
+      if (mounted) setState(() => location = pin);
+    } catch (error) {
+      if (mounted) setState(() => locationError = locationErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => findingLocation = false);
+    }
+  }
+
   void save() {
+    if (findingLocation) return;
     final text = amount.text;
     final cents = parseAmount(
       useFullScreenEntry && text.endsWith('.')
@@ -174,6 +219,17 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
       Navigator.pop(context, cents);
       return;
     }
+    if (widget.credit != null) {
+      if (note.text.trim().isEmpty) {
+        setState(() => error = 'Enter a name for this money entry.');
+        return;
+      }
+      Navigator.pop(
+        context,
+        IncomeCredit(note.text.trim(), cents, dayKey(day), time: time),
+      );
+      return;
+    }
     Navigator.pop(
       context,
       Expense(
@@ -181,7 +237,15 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
         amount: cents,
         category: category,
         note: note.text.trim(),
+        location: location == null
+            ? null
+            : ExpenseLocation(
+                location!.latitude,
+                location!.longitude,
+                name: placeName.text.trim(),
+              ),
         day: dayKey(day),
+        time: time,
         counted: widget.expense?.counted ?? widget.counted,
       ),
     );
@@ -262,11 +326,15 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final isExpense = widget.fundsTitle == null;
+    final isExpense = widget.fundsTitle == null && widget.credit == null;
     final colors = Theme.of(context).colorScheme;
     final title =
         widget.fundsTitle ??
-        (widget.expense == null ? 'Add expense' : 'Edit expense');
+        (widget.credit != null
+            ? 'Edit money'
+            : widget.expense == null
+            ? 'Add expense'
+            : 'Edit expense');
     return Padding(
       padding: EdgeInsets.only(
         bottom: useFullScreenEntry
@@ -326,10 +394,13 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                 const SizedBox(height: 20),
                 Text('Category', style: lettering(14)),
                 const SizedBox(height: 10),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    for (final c in Category.values)
-                      Expanded(
+                    for (final c in widget.categories)
+                      SizedBox(
+                        width: 100,
                         child: Semantics(
                           selected: c == category,
                           child: InkWell(
@@ -366,6 +437,8 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                       ),
                   ],
                 ),
+              ],
+              if (isExpense || widget.credit != null) ...[
                 const SizedBox(height: 12),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -390,14 +463,37 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                     }
                   },
                 ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.access_time_rounded, size: 20),
+                  title: Text(isExpense ? 'Purchase time' : 'Time'),
+                  trailing: Text(time ?? 'Not recorded'),
+                  onTap: () async {
+                    FocusScope.of(context).unfocus();
+                    final initial = time == null
+                        ? DateTime.now()
+                        : DateTime.parse('2000-01-01T$time');
+                    final selected = await showTimePicker(
+                      context: context,
+                      initialTime: TimeOfDay.fromDateTime(initial),
+                    );
+                    if (selected != null && mounted) {
+                      setState(
+                        () => time = timeKey(
+                          DateTime(2000, 1, 1, selected.hour, selected.minute),
+                        ),
+                      );
+                    }
+                  },
+                ),
                 TextField(
                   key: const Key('note'),
                   controller: note,
                   focusNode: noteFocus,
                   maxLength: 120,
-                  decoration: const InputDecoration(
-                    labelText: 'Note (optional)',
-                    hintText: 'e.g. Coffee',
+                  decoration: InputDecoration(
+                    labelText: isExpense ? 'Note (optional)' : 'Name',
+                    hintText: isExpense ? 'e.g. Coffee' : 'e.g. Added money',
                     counterText: '',
                   ),
                   textInputAction: useFullScreenEntry
@@ -405,6 +501,55 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                       : TextInputAction.next,
                   onSubmitted: useFullScreenEntry ? (_) => openKeypad() : null,
                 ),
+                if (isExpense) ...[
+                  if (location case final pin?) ...[
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.location_on_outlined),
+                      title: const Text('Pinned location'),
+                      subtitle: Text(pin.coordinates),
+                      trailing: IconButton(
+                        tooltip: 'Remove pin',
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => setState(() {
+                          location = null;
+                          placeName.clear();
+                        }),
+                      ),
+                    ),
+                    TextField(
+                      controller: placeName,
+                      focusNode: placeFocus,
+                      maxLength: 120,
+                      decoration: const InputDecoration(
+                        labelText: 'Place name (optional)',
+                        hintText: 'e.g. Saturday market',
+                        counterText: '',
+                      ),
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: useFullScreenEntry
+                          ? (_) => openKeypad()
+                          : null,
+                    ),
+                  ] else
+                    TextButton.icon(
+                      onPressed: findingLocation ? null : pinLocation,
+                      icon: const Icon(Icons.my_location_outlined, size: 18),
+                      label: Text(
+                        findingLocation
+                            ? 'Finding your location…'
+                            : 'Use current location',
+                      ),
+                    ),
+                  if (locationError != null)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        locationError!,
+                        style: TextStyle(color: colors.error),
+                      ),
+                    ),
+                ],
               ],
               const SizedBox(height: 18),
               amountEntry(),
@@ -412,9 +557,11 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(
-                  onPressed: save,
+                  onPressed: findingLocation ? null : save,
                   child: Text(
-                    isExpense
+                    widget.credit != null
+                        ? 'Save changes'
+                        : isExpense
                         ? 'Save expense'
                         : widget.allowZero
                         ? 'Set balance'
@@ -422,17 +569,23 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                   ),
                 ),
               ),
-              if (widget.expense != null)
+              if (widget.expense != null || widget.credit != null)
                 Center(
                   child: TextButton.icon(
                     icon: const Icon(Icons.delete_outline, size: 17),
-                    label: const Text('Delete expense'),
+                    label: Text(
+                      widget.credit != null
+                          ? 'Delete money entry'
+                          : 'Delete expense',
+                    ),
                     style: TextButton.styleFrom(foregroundColor: colors.error),
                     onPressed: () async {
                       final ok = await confirm(
                         context,
-                        'Delete this expense?',
-                        'The expense will be removed and your totals will be updated.',
+                        widget.credit != null
+                            ? 'Delete this money entry?'
+                            : 'Delete this expense?',
+                        'The entry will be removed and your balance will be updated.',
                         'Delete',
                       );
                       if (ok && context.mounted) {

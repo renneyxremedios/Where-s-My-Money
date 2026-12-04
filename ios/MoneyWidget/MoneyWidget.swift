@@ -5,7 +5,7 @@ private struct Purchase: Decodable, Identifiable {
     let id, note, category, day: String
     let amount: Int64
     let counted: Bool
-    var label: String { note.isEmpty ? category.capitalized : note }
+    var label: String { note.isEmpty ? (category.hasPrefix("custom:") ? String(category.dropFirst(7)) : category.capitalized) : note }
 }
 
 private struct StoredLedger: Decodable {

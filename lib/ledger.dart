@@ -5,7 +5,111 @@ import 'package:intl/intl.dart';
 
 import 'currency.dart';
 
-enum Category { food, transport, shopping, other }
+enum CategorySymbol {
+  label,
+  heart,
+  health,
+  home,
+  rent,
+  utilities,
+  phone,
+  internet,
+  education,
+  book,
+  work,
+  fitness,
+  coffee,
+  restaurant,
+  groceries,
+  car,
+  fuel,
+  flight,
+  travel,
+  hotel,
+  pet,
+  gift,
+  entertainment,
+  music,
+  gaming,
+  clothing,
+  beauty,
+  tools,
+  savings,
+  tech,
+}
+
+class Category {
+  const Category._(this.name, {this.symbol = CategorySymbol.label, this.image});
+  static const food = Category._('food');
+  static const transport = Category._('transport');
+  static const shopping = Category._('shopping');
+  static const other = Category._('other');
+  static const values = [food, transport, shopping, other];
+  final String name;
+  final CategorySymbol symbol;
+  final String? image;
+  bool get isCustom => name.startsWith('custom:');
+  String get customName => name.substring(7);
+  factory Category.custom(
+    String label, {
+    CategorySymbol symbol = CategorySymbol.label,
+    String? image,
+  }) {
+    final text = label.trim();
+    if (text.isEmpty || text.length > 40) {
+      throw const FormatException('Enter a category name up to 40 characters.');
+    }
+    if (image != null) {
+      if (image.length > 350000) {
+        throw const FormatException('Category image is too large.');
+      }
+      final bytes = base64Decode(image);
+      if (bytes.length < 8 ||
+          bytes.take(8).join(',') != '137,80,78,71,13,10,26,10') {
+        throw const FormatException('Invalid category image');
+      }
+    }
+    return Category._('custom:$text', symbol: symbol, image: image);
+  }
+  static Category decode(String name) {
+    if (name.startsWith('custom:')) return Category.custom(name.substring(7));
+    return values.firstWhere(
+      (c) => c.name == name,
+      orElse: () => throw const FormatException('Invalid category'),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'symbol': symbol.name,
+    if (image != null) 'image': image,
+  };
+  static Category decodeDefinition(Object? value) {
+    if (value is String) return decode(value);
+    if (value is! Map<String, dynamic>) {
+      throw const FormatException('Invalid category');
+    }
+    final category = decode(value['name'] as String);
+    if (!category.isCustom) {
+      throw const FormatException('Invalid custom category');
+    }
+    return Category.custom(
+      category.customName,
+      symbol: CategorySymbol.values.byName(
+        value['symbol'] as String? ?? 'label',
+      ),
+      image: value['image'] as String?,
+    );
+  }
+
+  static Category resolve(String name, List<Category> categories) =>
+      categories.firstWhere((c) => c.name == name, orElse: () => decode(name));
+
+  @override
+  bool operator ==(Object other) => other is Category && other.name == name;
+  @override
+  int get hashCode => name.hashCode;
+}
 
 enum ScheduleFrequency {
   once('Once'),
@@ -29,12 +133,56 @@ int? parseAmount(String value) {
 
 DateTime dayOf(DateTime d) => DateTime(d.year, d.month, d.day);
 String dayKey(DateTime d) => DateFormat('yyyy-MM-dd', 'en_US').format(d);
+String timeKey(DateTime d) => DateFormat('HH:mm:ss', 'en_US').format(d);
+String? decodeTime(Object? value) {
+  if (value == null) return null;
+  if (value is String &&
+      RegExp(r'^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$').hasMatch(value)) {
+    return value;
+  }
+  throw const FormatException('Invalid transaction time');
+}
+
 String newId() {
   final random = Random.secure();
   return List.generate(
     16,
     (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
   ).join();
+}
+
+class ExpenseLocation {
+  const ExpenseLocation(this.latitude, this.longitude, {this.name = ''});
+
+  final double latitude, longitude;
+  final String name;
+
+  String get coordinates =>
+      '${latitude.toStringAsFixed(5)}, ${longitude.toStringAsFixed(5)}';
+
+  Map<String, dynamic> toJson() => {
+    'latitude': latitude,
+    'longitude': longitude,
+    if (name.isNotEmpty) 'name': name,
+  };
+
+  factory ExpenseLocation.decode(Object? value) {
+    if (value case {'latitude': final num lat, 'longitude': final num lon}
+        when lat.isFinite &&
+            lat.abs() <= 90 &&
+            lon.isFinite &&
+            lon.abs() <= 180) {
+      final name = value['name'];
+      if (name == null || name is String) {
+        return ExpenseLocation(
+          lat.toDouble(),
+          lon.toDouble(),
+          name: (name as String?) ?? '',
+        );
+      }
+    }
+    throw const FormatException('Invalid expense location');
+  }
 }
 
 class Expense {
@@ -45,10 +193,14 @@ class Expense {
     required this.note,
     required this.day,
     required this.counted,
+    this.location,
+    this.time,
   });
   final String id, note, day;
   final int amount;
   final Category category;
+  final ExpenseLocation? location;
+  final String? time;
   // Existing expenses stay outside the balance when the opening amount is set.
   final bool counted;
   Map<String, dynamic> toJson() => {
@@ -58,8 +210,13 @@ class Expense {
     'note': note,
     'day': day,
     'counted': counted,
+    if (location != null) 'location': location!.toJson(),
+    if (time != null) 'time': time,
   };
-  factory Expense.decode(Map<String, dynamic> m) {
+  factory Expense.decode(
+    Map<String, dynamic> m, {
+    List<Category> categories = const [],
+  }) {
     final day = m['day'] as String;
     if (m['id'] is! String ||
         (m['id'] as String).isEmpty ||
@@ -72,10 +229,14 @@ class Expense {
     return Expense(
       id: m['id'],
       amount: m['amount'],
-      category: Category.values.byName(m['category']),
+      category: Category.resolve(m['category'], categories),
       note: m['note'] as String,
       day: day,
       counted: m['counted'] as bool,
+      time: decodeTime(m['time']),
+      location: m['location'] == null
+          ? null
+          : ExpenseLocation.decode(m['location']),
     );
   }
 }
@@ -107,26 +268,33 @@ DateTime _decodeScheduleDay(String value) {
 }
 
 class IncomeCredit {
-  const IncomeCredit(this.title, this.amount, this.day);
+  const IncomeCredit(this.title, this.amount, this.day, {this.time});
 
   final String title, day;
   final int amount;
+  final String? time;
 
   Map<String, dynamic> toJson() => {
     'title': title,
     'amount': amount,
     'day': day,
+    if (time != null) 'time': time,
   };
 
-  factory IncomeCredit.decode(Map<String, dynamic> data) {
+  factory IncomeCredit.decode(
+    Map<String, dynamic> data, {
+    bool allowZero = false,
+  }) {
     final title = data['title'] as String;
     final amount = data['amount'] as int;
     final day = data['day'] as String;
     _decodeScheduleDay(day);
-    if (title.trim().isEmpty || amount < 1 || amount > maxAmount) {
+    if (title.trim().isEmpty ||
+        amount < (allowZero ? 0 : 1) ||
+        amount > maxAmount) {
       throw const FormatException('Invalid income credit');
     }
-    return IncomeCredit(title, amount, day);
+    return IncomeCredit(title, amount, day, time: decodeTime(data['time']));
   }
 }
 
@@ -196,7 +364,10 @@ class PaymentSchedule {
     'items': items.map((item) => item.toJson()).toList(),
   };
 
-  factory PaymentSchedule.decode(Map<String, dynamic> data) {
+  factory PaymentSchedule.decode(
+    Map<String, dynamic> data, {
+    List<Category> categories = const [],
+  }) {
     final category = data['category'] as String?;
     final lastPosted = data['lastPosted'] as String?;
     final schedule = PaymentSchedule(
@@ -207,7 +378,9 @@ class PaymentSchedule {
       monthDay: data['monthDay'] as int,
       lastPosted: lastPosted == null ? null : _decodeScheduleDay(lastPosted),
       incomeAmount: data['incomeAmount'] as int,
-      category: category == null ? null : Category.values.byName(category),
+      category: category == null
+          ? null
+          : Category.resolve(category, categories),
       items: (data['items'] as List)
           .map((item) => ScheduleItem.decode(item as Map<String, dynamic>))
           .toList(),
@@ -237,6 +410,8 @@ class Ledger {
     this.entries = const [],
     this.schedules = const [],
     this.income = const [],
+    this.additions = const [],
+    this.customCategories = const [],
   });
   final LedgerCurrency currency;
   // Opening balance plus top-ups, in hundredths of the ledger currency.
@@ -244,6 +419,20 @@ class Ledger {
   final List<Expense> entries;
   final List<PaymentSchedule> schedules;
   final List<IncomeCredit> income;
+  // Recorded cash additions are already included in funds.
+  final List<IncomeCredit> additions;
+  final List<Category> customCategories;
+  List<Category> get categories => [
+    ...Category.values,
+    ...{
+      ...customCategories,
+      ...entries.map((e) => e.category).where((c) => c.isCustom),
+      ...schedules
+          .map((s) => s.category)
+          .whereType<Category>()
+          .where((c) => c.isCustom),
+    },
+  ];
   int? get balance => funds == null
       ? null
       : funds! +
@@ -259,22 +448,78 @@ class Ledger {
     List<Expense>? entries,
     List<PaymentSchedule>? schedules,
     List<IncomeCredit>? income,
+    List<IncomeCredit>? additions,
+    List<Category>? customCategories,
   }) => Ledger(
     currency: currency ?? this.currency,
     funds: funds ?? this.funds,
     entries: entries ?? this.entries,
     schedules: schedules ?? this.schedules,
     income: income ?? this.income,
+    additions: additions ?? this.additions,
+    customCategories: customCategories ?? this.customCategories,
   );
 
   Ledger withCurrency(LedgerCurrency currency) => _copy(currency: currency);
 
-  Ledger addFunds(int amount) {
+  Ledger withCustomCategory(Category category) {
+    if (!category.isCustom) {
+      throw const FormatException('Enter a custom category.');
+    }
+    if (categories.any(
+      (c) =>
+          (c.isCustom ? c.customName : c.name).toLowerCase() ==
+          category.customName.toLowerCase(),
+    )) {
+      throw const FormatException('This category already exists.');
+    }
+    return _copy(customCategories: [...customCategories, category]);
+  }
+
+  Ledger changeCredit(IncomeCredit original, IncomeCredit? replacement) {
+    final additionIndex = additions.indexOf(original);
+    final credits = additionIndex >= 0 ? additions : income;
+    final index = additionIndex >= 0
+        ? additionIndex
+        : credits.indexOf(original);
+    if (index < 0) {
+      throw const FormatException('This money entry is no longer available.');
+    }
+    final updated = [...credits];
+    if (replacement == null) {
+      updated.removeAt(index);
+    } else {
+      updated[index] = replacement;
+    }
+    if (additionIndex < 0) return _copy(income: updated);
+    final nextFunds = funds! - original.amount + (replacement?.amount ?? 0);
+    if (nextFunds < 0 || nextFunds > 9000000000000) {
+      throw const FormatException('Balance limit exceeded');
+    }
+    return _copy(funds: nextFunds, additions: updated);
+  }
+
+  Ledger addFunds(int amount, {DateTime? at}) {
+    if (amount < 0 || amount > maxAmount) {
+      throw const FormatException('Invalid added amount');
+    }
     final next = (funds ?? 0) + amount;
     if (next > 9000000000000) {
       throw const FormatException('Balance limit exceeded');
     }
-    return _copy(funds: next);
+    final date = at ?? DateTime.now();
+    return _copy(
+      funds: next,
+      additions: [
+        IncomeCredit(
+          funds == null ? 'Starting balance' : 'Added money',
+          amount,
+          dayKey(date),
+          time: timeKey(date),
+        ),
+        ...additions,
+      ],
+    );
   }
 
   Ledger withExpense(Expense e) {
@@ -350,6 +595,10 @@ class Ledger {
       'schedules': schedules.map((schedule) => schedule.toJson()).toList(),
     if (income.isNotEmpty)
       'income': income.map((credit) => credit.toJson()).toList(),
+    if (additions.isNotEmpty)
+      'additions': additions.map((credit) => credit.toJson()).toList(),
+    if (customCategories.isNotEmpty)
+      'customCategories': customCategories.map((c) => c.toJson()).toList(),
   });
   static Ledger decode(String raw) {
     final m = jsonDecode(raw);
@@ -364,19 +613,47 @@ class Ledger {
         (funds is! int || funds < 0 || funds > 9000000000000)) {
       throw const FormatException('Invalid balance');
     }
+    final customCategories = ((m['customCategories'] ?? const []) as List)
+        .map(Category.decodeDefinition)
+        .toList();
     final entries = (m['expenses'] as List)
-        .map((m) => Expense.decode(m as Map<String, dynamic>))
+        .map(
+          (m) => Expense.decode(
+            m as Map<String, dynamic>,
+            categories: customCategories,
+          ),
+        )
         .toList();
     final schedules = ((m['schedules'] ?? const []) as List)
-        .map((item) => PaymentSchedule.decode(item as Map<String, dynamic>))
+        .map(
+          (item) => PaymentSchedule.decode(
+            item as Map<String, dynamic>,
+            categories: customCategories,
+          ),
+        )
         .toList();
     final income = ((m['income'] ?? const []) as List)
         .map((item) => IncomeCredit.decode(item as Map<String, dynamic>))
         .toList();
+    final additions = ((m['additions'] ?? const []) as List)
+        .map(
+          (item) => IncomeCredit.decode(
+            item as Map<String, dynamic>,
+            allowZero: true,
+          ),
+        )
+        .toList();
+    if (customCategories.any((c) => !c.isCustom) ||
+        customCategories.map((c) => c.name.toLowerCase()).toSet().length !=
+            customCategories.length) {
+      throw const FormatException('Invalid custom categories');
+    }
     if (entries.map((e) => e.id).toSet().length != entries.length ||
         schedules.map((s) => s.id).toSet().length != schedules.length ||
         (funds == null &&
-            (entries.any((e) => e.counted) || income.isNotEmpty))) {
+            (entries.any((e) => e.counted) ||
+                income.isNotEmpty ||
+                additions.isNotEmpty))) {
       throw const FormatException('Invalid ledger');
     }
     return Ledger(
@@ -385,6 +662,8 @@ class Ledger {
       entries: entries,
       schedules: schedules,
       income: income,
+      additions: additions,
+      customCategories: customCategories,
     );
   }
 }

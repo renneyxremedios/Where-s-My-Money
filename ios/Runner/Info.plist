@@ -28,6 +28,8 @@
 	<array><dict><key>CFBundleURLSchemes</key><array><string>wheresmymoney</string></array></dict></array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Use your current location to pin where you made this purchase.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

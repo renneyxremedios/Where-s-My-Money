@@ -1,7 +1,7 @@
 name: wheres_my_money
 description: A private daily expense tracker.
 publish_to: none
-version: 1.0.2+3
+version: 1.0.3+4
 environment:
   sdk: ^3.14.0
 dependencies:
@@ -11,6 +11,8 @@ dependencies:
   file_picker: 10.3.10
   intl: ^0.20.3
   path_provider: ^2.1.6
+  geolocator: ^14.0.2
+  url_launcher: ^6.3.3
 dev_dependencies:
   flutter_test:
     sdk: flutter

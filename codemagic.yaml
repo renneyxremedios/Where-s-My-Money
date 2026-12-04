@@ -4,6 +4,8 @@ workflows:
     instance_type: mac_mini_m2
     environment:
       flutter: 3.50.1
+      vars:
+        BYPASS_PERMISSION_LOCATION_ALWAYS: "1"
       xcode: latest
       ios_signing:
         distribution_type: ad_hoc
