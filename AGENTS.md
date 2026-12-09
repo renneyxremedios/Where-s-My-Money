@@ -4,9 +4,9 @@ This project is a local-first Flutter expense tracker for Android, iOS, Windows,
 
 ## Find the code
 
-- `lib/main.dart` manages app state, navigation, settings, ledger writes, and startup. `lib/shell.dart` owns the shared header and tab layout. Keep the header outside the scrolling page body.
+- Follow [DESIGN.md](DESIGN.md) when changing the interface. `lib/main.dart` manages app state, navigation, settings, ledger writes, and startup. `lib/shell.dart` owns the footer navigation. Keep the footer outside the scrolling page body.
 - `lib/design.dart` defines the light and dark themes, branding, charts, and Flutter startup screen. The web startup screen lives in `web/index.html`. Check both startup paths when changing shared branding or animation behavior.
-- `lib/pages.dart` contains Today, History, and Insights. `lib/forms.dart` and `lib/amount_keypad.dart` handle entry forms. Check the iPhone web keypad and the native note keyboard when changing amount or date entry.
+- `lib/pages.dart` contains Today, Ledger, read-only History, and Insights. `lib/forms.dart` and `lib/amount_keypad.dart` handle entry forms. Check the iPhone web keypad and the native note keyboard when changing amount or date entry.
 - `lib/planner.dart` implements scheduled income and itemized recurring expenses. Keep recurrence and balance calculations in `lib/ledger.dart`.
 - `lib/storage.dart` selects the platform adapter. Native Android and Windows use `lib/storage_file.dart`, iOS uses the App Group bridge in `ios/Runner/AppDelegate.swift`, and web uses IndexedDB through `web/storage.js`. Appearance is a separate device preference.
 

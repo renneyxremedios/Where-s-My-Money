@@ -58,7 +58,7 @@ private struct Provider: TimelineProvider {
             let balance = ledger?.funds.map { $0 + income - spent }
             return [now, midnight].map { date in
                 let key = day.string(from: date)
-                let today = expenses.filter { $0.day == key }
+                let today = expenses.filter { $0.day == key && $0.category != "receivables" }
                 return Summary(date: date, currency: ledger?.currency ?? "PHP",
                                balance: balance, spent: today.reduce(0) { $0 + $1.amount },
                                purchases: Array(today.prefix(3)))
