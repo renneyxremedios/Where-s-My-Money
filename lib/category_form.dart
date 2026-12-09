@@ -9,8 +9,13 @@ import 'design.dart';
 import 'ledger.dart';
 
 class CategoryForm extends StatefulWidget {
-  const CategoryForm({super.key, required this.validate});
+  const CategoryForm({
+    super.key,
+    required this.validate,
+    this.forPerson = false,
+  });
   final String? Function(String) validate;
+  final bool forPerson;
 
   @override
   State<CategoryForm> createState() => _CategoryFormState();
@@ -19,7 +24,9 @@ class CategoryForm extends StatefulWidget {
 class _CategoryFormState extends State<CategoryForm> {
   final form = GlobalKey<FormState>();
   String name = '';
-  CategorySymbol symbol = CategorySymbol.label;
+  late CategorySymbol symbol = widget.forPerson
+      ? CategorySymbol.person
+      : CategorySymbol.label;
   String? image, imageError;
   bool loading = false;
 
@@ -98,7 +105,7 @@ class _CategoryFormState extends State<CategoryForm> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Custom category'),
+    title: Text(widget.forPerson ? 'Add account' : 'Custom category'),
     content: SizedBox(
       width: 360,
       child: SingleChildScrollView(
@@ -112,9 +119,9 @@ class _CategoryFormState extends State<CategoryForm> {
               TextFormField(
                 autofocus: true,
                 maxLength: 40,
-                decoration: const InputDecoration(
-                  labelText: 'Category name',
-                  hintText: 'e.g. Health',
+                decoration: InputDecoration(
+                  labelText: widget.forPerson ? 'Name' : 'Category name',
+                  hintText: widget.forPerson ? 'e.g. Alex' : 'e.g. Health',
                 ),
                 onChanged: (text) => name = text,
                 validator: (text) => widget.validate(text ?? ''),
@@ -209,7 +216,7 @@ class _CategoryFormState extends State<CategoryForm> {
       ),
       FilledButton(
         onPressed: loading ? null : save,
-        child: const Text('Save category'),
+        child: Text(widget.forPerson ? 'Save account' : 'Save category'),
       ),
     ],
   );
