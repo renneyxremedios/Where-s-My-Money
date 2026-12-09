@@ -1,133 +1,40 @@
 part of 'main.dart';
 
+enum TrackerTab {
+  today('Today', Icons.dashboard_outlined),
+  ledger('Ledger', Icons.receipt_long_outlined),
+  insights('Insights', Icons.bar_chart_rounded),
+  plans('Plans', Icons.event_repeat_outlined),
+  me('Me', Icons.person_outline);
+
+  const TrackerTab(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+}
+
 class TrackerShell extends StatelessWidget {
   const TrackerShell({
     super.key,
     required this.tab,
+    required this.title,
     required this.day,
     required this.select,
-    required this.add,
-    required this.settings,
     required this.child,
+    this.onTransaction,
   });
-  final int tab;
+  final TrackerTab tab;
+  final String title;
   final DateTime day;
-  final ValueChanged<int> select;
-  final VoidCallback? add, settings;
+  final ValueChanged<TrackerTab> select;
   final Widget child;
-  static const names = ['Today', 'History', 'Insights', 'Plans'];
-  static const icons = [
-    Icons.dashboard_outlined,
-    Icons.history_rounded,
-    Icons.bar_chart_rounded,
-    Icons.event_repeat_outlined,
-  ];
+  final ValueChanged<TransactionType>? onTransaction;
+
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 780;
     final colors = Theme.of(context).colorScheme;
-    final nav = Row(
-      children: [
-        for (var i = 0; i < names.length; i++)
-          Expanded(
-            child: Semantics(
-              selected: tab == i,
-              child: InkWell(
-                onTap: () => select(i),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 5),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 52,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          color: tab == i ? colors.primaryContainer : null,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(
-                          icons[i],
-                          color: tab == i
-                              ? colors.primary
-                              : colors.onSurfaceVariant,
-                          size: 20,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        names[i],
-                        style: lettering(
-                          11,
-                          color: i == tab
-                              ? colors.primary
-                              : colors.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
     return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        excludeHeaderSemantics: true,
-        titleSpacing: 0,
-        toolbarHeight: wide ? 80 : 66,
-        backgroundColor: colors.surface,
-        scrolledUnderElevation: 0,
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Divider(height: 1, color: colors.outlineVariant),
-        ),
-        title: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1040),
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: wide ? 28 : 17),
-              child: Row(
-                children: [
-                  const BrandIcon(),
-                  const Spacer(),
-                  if (wide) ...[
-                    for (var i = 0; i < names.length; i++)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 3),
-                        child: TextButton.icon(
-                          style: TextButton.styleFrom(
-                            foregroundColor: i == tab
-                                ? colors.primary
-                                : colors.onSurfaceVariant,
-                            backgroundColor: i == tab
-                                ? colors.primaryContainer
-                                : null,
-                          ),
-                          onPressed: () => select(i),
-                          icon: Icon(icons[i], size: 18),
-                          label: Text(names[i]),
-                        ),
-                      ),
-                    const SizedBox(width: 16),
-                  ],
-                  IconButton(
-                    tooltip: 'Settings',
-                    onPressed: settings,
-                    icon: Icon(
-                      Icons.tune_rounded,
-                      color: colors.onSurfaceVariant,
-                      size: 22,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
       body: SafeArea(
         bottom: false,
         child: SingleChildScrollView(
@@ -145,41 +52,35 @@ class TrackerShell extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              names[tab],
-                              style: lettering(
-                                wide ? 34 : 30,
-                                weight: FontWeight.w700,
-                                spacing: -1.2,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              DateFormat('EEEE, MMMM d').format(day),
-                              style: lettering(
-                                13,
-                                color: colors.onSurfaceVariant,
-                                weight: FontWeight.w400,
-                              ),
-                            ),
-                          ],
-                        ),
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      title,
+                      style: lettering(
+                        wide ? 34 : 30,
+                        weight: FontWeight.w700,
+                        spacing: -1.2,
                       ),
-                      if (tab != names.indexOf('Plans'))
-                        FilledButton.icon(
-                          onPressed: add,
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text('Add expense'),
-                        ),
-                    ],
+                    ),
                   ),
-                  SizedBox(height: wide ? 23 : 18),
+                  if (tab == TrackerTab.today) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      DateFormat('EEEE, MMMM d').format(day),
+                      style: lettering(
+                        13,
+                        color: colors.onSurfaceVariant,
+                        weight: FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                  SizedBox(
+                    height: tab == TrackerTab.ledger
+                        ? 8
+                        : wide
+                        ? 23
+                        : 18,
+                  ),
                   child,
                 ],
               ),
@@ -187,21 +88,109 @@ class TrackerShell extends StatelessWidget {
           ),
         ),
       ),
-      bottomNavigationBar: wide
-          ? null
-          : DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.surface,
-                border: Border(top: BorderSide(color: colors.outlineVariant)),
-              ),
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: nav,
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surface,
+          border: Border(top: BorderSide(color: colors.outlineVariant)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Center(
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 984),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (onTransaction case final open?)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(17, 7, 17, 7),
+                        child: Row(
+                          children: [
+                            for (final type in TransactionType.values) ...[
+                              if (type == TransactionType.cashOut)
+                                const SizedBox(width: 12),
+                              Expanded(
+                                child: FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: transactionColor(type),
+                                    foregroundColor: Colors.black,
+                                    shape: const StadiumBorder(),
+                                    minimumSize: const Size(0, 44),
+                                  ),
+                                  onPressed: () => open(type),
+                                  child: Text(
+                                    type.label,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    Row(
+                      children: [
+                        for (final destination in TrackerTab.values)
+                          Expanded(
+                            child: Semantics(
+                              selected: tab == destination,
+                              button: true,
+                              child: InkWell(
+                                onTap: () => select(destination),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 5,
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        width: 52,
+                                        height: 28,
+                                        decoration: BoxDecoration(
+                                          color: tab == destination
+                                              ? colors.primaryContainer
+                                              : null,
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                        ),
+                                        child: Icon(
+                                          destination.icon,
+                                          color: tab == destination
+                                              ? colors.primary
+                                              : colors.onSurfaceVariant,
+                                          size: 20,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        destination.label,
+                                        style: lettering(
+                                          11,
+                                          color: tab == destination
+                                              ? colors.primary
+                                              : colors.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ),
+          ),
+        ),
+      ),
     );
   }
 }

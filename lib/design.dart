@@ -10,6 +10,11 @@ import 'ledger.dart';
 const _brandBlue = Color(0xff3456df);
 const _lightInk = Color(0xff17223b);
 const brandName = "Where's My Money?";
+const incomeColor = Color(0xFF48A860);
+const expenseColor = Color(0xFFFF2C2C);
+
+Color transactionColor(TransactionType type) =>
+    type == TransactionType.cashIn ? incomeColor : expenseColor;
 
 final lightMoneyTheme = _moneyTheme(Brightness.light);
 final darkMoneyTheme = _moneyTheme(Brightness.dark);
@@ -92,6 +97,7 @@ TextStyle lettering(
 );
 
 const categorySymbols = <CategorySymbol, ({IconData icon, String label})>{
+  CategorySymbol.person: (icon: Icons.person_outline, label: 'Person'),
   CategorySymbol.label: (icon: Icons.label_outline_rounded, label: 'Label'),
   CategorySymbol.heart: (icon: Icons.favorite_outline_rounded, label: 'Heart'),
   CategorySymbol.health: (
@@ -142,6 +148,7 @@ extension CategoryDesign on Category {
     Category.transport => 'Transport',
     Category.shopping => 'Shopping',
     Category.other => 'Other',
+    Category.receivables => 'Receivables',
     _ => customName,
   };
   IconData get icon => switch (this) {
@@ -347,92 +354,17 @@ class _StartupScreenState extends State<StartupScreen> {
   );
 }
 
-// The folded wallet and banknote are drawn at any pixel density.
-class WalletArt extends CustomPainter {
-  const WalletArt();
-  @override
-  void paint(Canvas c, Size size) {
-    c.scale(size.width / 150, size.height / 122);
-    void rect(Rect r, double radius, Color fill, [Color? edge]) {
-      final shape = RRect.fromRectAndRadius(r, Radius.circular(radius));
-      c.drawRRect(shape, Paint()..color = fill);
-      if (edge != null) {
-        c.drawRRect(
-          shape,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.6
-            ..color = edge,
-        );
-      }
-    }
-
-    const dark = Color(0xff152f95),
-        cream = Color(0xffffeab6),
-        gold = Color(0xffe8a946);
-    c.save();
-    c.translate(70, 73);
-    c.rotate(-.13);
-    rect(const Rect.fromLTWH(-48, -25, 100, 57), 10, dark);
-    c.save();
-    c.rotate(-.19);
-    rect(const Rect.fromLTWH(-34, -52, 71, 39), 3, cream, dark);
-    rect(const Rect.fromLTWH(-29, -47, 61, 29), 2, cream, gold);
-    c.drawCircle(const Offset(1, -32), 8, Paint()..color = gold);
-    c.drawCircle(const Offset(-22, -32), 2, Paint()..color = gold);
-    c.drawCircle(const Offset(23, -32), 2, Paint()..color = gold);
-    c.restore();
-    rect(
-      const Rect.fromLTWH(-42, -36, 76, 25),
-      5,
-      const Color(0xffbcceff),
-      dark,
-    );
-    rect(
-      const Rect.fromLTWH(-50, -23, 103, 60),
-      10,
-      const Color(0xff879ff8),
-      dark,
-    );
-    final seam = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(-45, -18, 93, 50),
-      const Radius.circular(7),
-    );
-    c.drawRRect(
-      seam,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..color = const Color(0xffbccaff),
-    );
-    rect(const Rect.fromLTWH(24, -6, 33, 20), 7, const Color(0xffd3ddff), dark);
-    c.drawCircle(const Offset(34, 4), 3, Paint()..color = dark);
-    c.restore();
-    for (final point in [const Offset(120, 22), const Offset(17, 65)]) {
-      final path = Path()
-        ..moveTo(point.dx, point.dy - 4)
-        ..quadraticBezierTo(point.dx, point.dy, point.dx + 4, point.dy)
-        ..quadraticBezierTo(point.dx, point.dy, point.dx, point.dy + 4)
-        ..quadraticBezierTo(point.dx, point.dy, point.dx - 4, point.dy)
-        ..quadraticBezierTo(point.dx, point.dy, point.dx, point.dy - 4);
-      c.drawPath(path, Paint()..color = cream);
-    }
-  }
-
-  @override
-  bool shouldRepaint(WalletArt old) => false;
-}
-
 class SpendingCard extends StatelessWidget {
   const SpendingCard({
     super.key,
     required this.ledger,
     required this.day,
     required this.onFunds,
+    required this.onMoneyBreakdown,
   });
   final Ledger ledger;
   final DateTime day;
-  final VoidCallback onFunds;
+  final VoidCallback onFunds, onMoneyBreakdown;
   @override
   Widget build(BuildContext context) {
     final balance = ledger.balance;
@@ -468,12 +400,16 @@ class SpendingCard extends StatelessWidget {
             ),
           ),
           Positioned(
-            top: 15,
-            right: 10,
-            child: ExcludeSemantics(
-              child: CustomPaint(
-                size: const Size(127, 105),
-                painter: const WalletArt(),
+            top: 19,
+            right: 19,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xffeef4ff),
+                borderRadius: BorderRadius.circular(19),
+              ),
+              child: const Padding(
+                padding: EdgeInsets.all(10),
+                child: BrandIcon(size: 46),
               ),
             ),
           ),
@@ -533,6 +469,19 @@ class SpendingCard extends StatelessWidget {
                         balance == null ? 'Set starting balance' : 'Add money',
                       ),
                     ),
+                    if (balance != null)
+                      TextButton.icon(
+                        onPressed: onMoneyBreakdown,
+                        style: TextButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                        ),
+                        icon: const Icon(
+                          Icons.account_balance_wallet_outlined,
+                          size: 16,
+                        ),
+                        label: const Text('Money breakdown'),
+                      ),
                   ],
                 ),
               ],

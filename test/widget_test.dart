@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wheres_my_money/currency.dart';
 import 'package:wheres_my_money/design.dart';
+import 'package:wheres_my_money/device_preview.dart';
 import 'package:wheres_my_money/forms.dart';
 import 'package:wheres_my_money/main.dart';
 import 'package:wheres_my_money/ledger.dart';
+import 'package:wheres_my_money/receivables_page.dart';
 
 Future<void> finishStartup(WidgetTester tester) async {
   await tester.pumpAndSettle();
@@ -45,13 +48,13 @@ void main() {
     expect(tester.getTopRight(logo).dx, lessThan(tester.getTopLeft(first).dx));
     final baseline = tester.getCenter(logo).dy;
     expect(tester.getCenter(first).dy, closeTo(baseline, .1));
-    expect(find.text('Add expense'), findsNothing);
+    expect(find.text('Today'), findsNothing);
 
     startup.complete(null);
     await tester.pump(const Duration(milliseconds: 140));
     expect(tester.getCenter(first).dy, lessThan(baseline));
     expect(tester.getCenter(last).dy, closeTo(baseline, .1));
-    expect(find.text('Add expense'), findsNothing);
+    expect(find.text('Today'), findsNothing);
     await tester.pump(const Duration(milliseconds: 280));
     expect(tester.getCenter(first).dy, closeTo(baseline, .1));
     await tester.pump(const Duration(milliseconds: 140));
@@ -62,10 +65,10 @@ void main() {
     await tester.pumpAndSettle(const Duration(milliseconds: 1));
     await tester.pump(const Duration(milliseconds: 999));
     expect(screen, findsOneWidget);
-    expect(find.text('Add expense'), findsNothing);
+    expect(find.text('Today'), findsNothing);
     await tester.pump(const Duration(milliseconds: 1));
     expect(screen, findsOneWidget);
-    expect(find.text('Add expense'), findsOneWidget);
+    expect(find.text('Today'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 110));
     final opacity = tester
         .widget<FadeTransition>(
@@ -80,11 +83,11 @@ void main() {
     expect(screen, findsNothing);
     expect(first, findsNothing);
     expect(logo, findsOneWidget);
-    expect(find.text('Add expense'), findsOneWidget);
+    expect(find.text('Today'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Keep the wallet and Settings in place while the page scrolls', (
+  testWidgets('Keep the footer in place and open Settings from Me', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 640);
@@ -117,19 +120,17 @@ void main() {
       (widget) =>
           widget is Scrollable && widget.axisDirection == AxisDirection.down,
     );
-    final logo = find.byType(BrandIcon);
-    final settings = find.byTooltip('Settings');
-    final logoPosition = tester.getTopLeft(logo);
-    final settingsPosition = tester.getTopLeft(settings);
-    final context = tester.element(logo);
+    final me = find.text('Me');
+    final navPosition = tester.getTopLeft(me);
+    final context = tester.element(me);
     expect(Theme.of(context).brightness, Brightness.dark);
+    expect(find.byType(AppBar), findsNothing);
 
     final position = tester.state<ScrollableState>(scrollable).position;
     await tester.drag(scrollable, const Offset(0, 225));
     await tester.pump();
     expect(position.pixels, 0);
-    expect(tester.getTopLeft(logo), logoPosition);
-    expect(tester.getTopLeft(settings), settingsPosition);
+    expect(tester.getTopLeft(me), navPosition);
 
     await tester.drag(scrollable, const Offset(0, -450));
     await tester.pumpAndSettle();
@@ -139,12 +140,455 @@ void main() {
     await tester.drag(scrollable, const Offset(0, -225));
     await tester.pump();
     expect(position.pixels, position.maxScrollExtent);
-    expect(tester.getTopLeft(logo), logoPosition);
-    expect(tester.getTopLeft(settings), settingsPosition);
-    await tester.tap(settings);
+    expect(tester.getTopLeft(me), navPosition);
+    await tester.tap(me);
     await tester.pumpAndSettle();
-    expect(find.text('Settings'), findsOneWidget);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Export backup'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  test('Greeting follows the currency and each local time boundary', () {
+    DateTime at(int hour, [int minute = 0]) =>
+        DateTime(2026, 12, 4, hour, minute);
+    const dollars = LedgerCurrency.usd;
+    expect(dollars.greeting(at(4, 59)), 'Good evening!');
+    expect(dollars.greeting(at(5)), 'Good morning!');
+    expect(dollars.greeting(at(11, 59)), 'Good morning!');
+    expect(dollars.greeting(at(12)), 'Good noon!');
+    expect(dollars.greeting(at(12, 59)), 'Good noon!');
+    expect(dollars.greeting(at(13)), 'Good afternoon!');
+    expect(dollars.greeting(at(16, 59)), 'Good afternoon!');
+    expect(dollars.greeting(at(17)), 'Good evening!');
+    expect(LedgerCurrency.php.greeting(at(12)), 'Magandang tanghali!');
+  });
+
+  testWidgets('Add a custom money type and open the balance breakdown', (
+    tester,
+  ) async {
+    String? data = const Ledger(funds: 10000).encode();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TrackerHome(
+          read: () async => data,
+          write: (_, next) async {
+            data = next;
+            return true;
+          },
+        ),
+      ),
+    );
+    await finishStartup(tester);
+    await tester.tap(find.text('Add money'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<DropdownButton<String>>(find.byType(DropdownButton<String>))
+          .value,
+      'Cash',
+    );
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    expect(find.text('Debit'), findsOneWidget);
+    expect(find.text('E-wallet'), findsOneWidget);
+    await tester.tap(find.text('Add custom type…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      'Travel wallet',
+    );
+    await tester.pump();
+    await tester.tap(find.text('Use type'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.enterText(find.byKey(const Key('amount')), '25');
+    final submit = find.widgetWithText(FilledButton, 'Add money');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(Ledger.decode(data!).additions.single.moneyType, 'Travel wallet');
+    await tester.tap(find.text('Money breakdown'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cash'), findsOneWidget);
+    expect(find.text('Travel wallet'), findsOneWidget);
+    expect(find.text('₱25'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('Money type totals include older cash and survive backup edits', () {
+    final ledger = const Ledger(funds: 2000)
+        .addFunds(10000, moneyType: 'Debit')
+        .addFunds(3000, moneyType: 'Travel wallet')
+        .addFunds(2500, moneyType: 'travel wallet');
+    final restored = Ledger.decode(ledger.encode());
+    expect(restored.moneyTypes, ['Cash', 'Debit', 'E-wallet', 'Travel wallet']);
+    expect(restored.addedMoneyByType, {
+      'Cash': 2000,
+      'Debit': 10000,
+      'Travel wallet': 5500,
+    });
+    expect(restored.balance, 17500);
+    final entry = restored.additions.last;
+    final updated = restored.changeCredit(
+      entry,
+      IncomeCredit(
+        entry.title,
+        5000,
+        entry.day,
+        time: entry.time,
+        moneyType: 'E-wallet',
+      ),
+    );
+    expect(updated.addedMoneyByType, {
+      'Cash': 2000,
+      'E-wallet': 5000,
+      'Travel wallet': 5500,
+    });
+    expect(updated.balance, 12500);
+  });
+
+  testWidgets(
+    'Device presets set logical size and keep the layout interactive',
+    (tester) async {
+      const label = Key('preview-label');
+      var presses = 0;
+      Future<void> preview(DeviceViewport viewport) => tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) =>
+              DevicePreviewFrame(viewport: viewport, child: child!),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  key: label,
+                  onPressed: () => presses++,
+                  child: Text(
+                    '${MediaQuery.sizeOf(context).width.toInt()} × '
+                    '${MediaQuery.sizeOf(context).height.toInt()} · '
+                    '${MediaQuery.paddingOf(context).bottom.toInt()}',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await preview(DeviceViewport.androidCompact);
+      expect(find.text('360 × 800 · 24'), findsOneWidget);
+      await tester.tap(find.byKey(label));
+      await preview(DeviceViewport.iosTall);
+      expect(find.text('393 × 852 · 34'), findsOneWidget);
+      await tester.tap(find.byKey(label));
+      expect(presses, 2);
+      await preview(DeviceViewport.actual);
+      expect(find.text('800 × 600 · 0'), findsOneWidget);
+    },
+  );
+
+  testWidgets('Ledger pills and Quick add record the chosen transaction type', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    String? data = const Ledger(funds: 10000).encode();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TrackerHome(
+          read: () async => data,
+          write: (_, next) async {
+            data = next;
+            return true;
+          },
+        ),
+      ),
+    );
+    await finishStartup(tester);
+
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('Spending trend'), findsNothing);
+    await tap(find.text('Insights'));
+    expect(find.text('Spending trend'), findsOneWidget);
+    await tap(find.text('Ledger'));
+    expect(find.text('Add expense'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('Receivables')).dy,
+      lessThan(tester.getTopLeft(find.text('Cash In')).dy),
+    );
+    await tap(find.text('Cash Out'));
+    final form = find.byType(EntryForm);
+    final amount = find.byKey(const Key('amount'));
+    final note = find.byKey(const Key('note'));
+    void verifyFieldOrder(String timeLabel) {
+      final ordered = [
+        amount,
+        find.text('Money type'),
+        find.text('Date'),
+        find.text(timeLabel),
+        find.text('Use current location'),
+        note,
+      ].map((target) => tester.getTopLeft(target).dy).toList();
+      expect(ordered, ordered.toList()..sort());
+      expect(find.byType(DropdownButton<String>), findsOneWidget);
+    }
+
+    verifyFieldOrder('Time');
+    await tap(find.descendant(of: form, matching: find.text('Other')));
+    final dialog = find.byType(AlertDialog);
+    expect(find.text('Custom category'), findsOneWidget);
+    await tester.enterText(
+      find.descendant(of: dialog, matching: find.byType(TextFormField)).first,
+      'Market',
+    );
+    await tap(find.text('Save category'));
+    await tester.enterText(amount, '25');
+    await tap(find.text('Save expense'));
+    expect(Ledger.decode(data!).entries.single.category.label, 'Market');
+    expect(Ledger.decode(data!).balance, 7500);
+
+    await tap(find.text('Cash In'));
+    verifyFieldOrder('Time');
+    await tester.enterText(amount, '10');
+    await tester.enterText(note, 'Refund');
+    await tap(find.text('Save Cash In'));
+    expect(Ledger.decode(data!).additions.single.title, 'Refund');
+    expect(Ledger.decode(data!).balance, 8500);
+    await tap(find.text('Refund'));
+    expect(
+      tester.getTopLeft(find.text('Delete money entry')).dy -
+          tester
+              .getBottomLeft(find.widgetWithText(FilledButton, 'Save changes'))
+              .dy,
+      greaterThanOrEqualTo(12),
+    );
+    await tap(find.byTooltip('Close'));
+
+    await tap(find.text('Today'));
+    await tap(find.text('Food'));
+    expect(find.text('Transaction type'), findsOneWidget);
+    await tap(find.text('Cash In'));
+    expect(find.text('Date'), findsNothing);
+    await tester.enterText(amount, '5');
+    await tap(find.text('Save Cash In'));
+    final updated = Ledger.decode(data!);
+    expect(updated.additions.first.category, Category.food);
+    expect(updated.balance, 9000);
+    expect(updated.entries, hasLength(1));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Receivables profiles show unpaid, partial, and paid loans', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    String? data = const Ledger(funds: 20000)
+        .withCustomCategory(Category.custom('Books'))
+        .encode();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TrackerHome(
+          read: () async => data,
+          write: (_, next) async {
+            data = next;
+            return true;
+          },
+        ),
+      ),
+    );
+    await finishStartup(tester);
+
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('Ledger'));
+    expect(find.byType(ChoiceChip), findsNWidgets(2));
+    final more = find.byTooltip('More categories');
+    expect(
+      tester.getCenter(find.widgetWithText(ChoiceChip, 'Receivables')).dy,
+      closeTo(tester.getCenter(more).dy, 1),
+    );
+    tester.view.physicalSize = const Size(706, 844);
+    await tester.pumpAndSettle();
+    expect(find.byType(ChoiceChip), findsNWidgets(5));
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    expect(find.text('Books'), findsNothing);
+    await tap(more);
+    expect(find.text('Food'), findsOneWidget);
+    expect(find.text('Transport'), findsOneWidget);
+    expect(find.text('Shopping'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Other')).dy,
+      greaterThan(tester.getTopLeft(find.text('Books')).dy),
+    );
+    await tap(find.text('Books'));
+    await tap(find.text('Receivables'));
+    await tap(find.widgetWithText(FilledButton, 'Add account'));
+    await tester.enterText(find.byType(TextFormField).first, 'Alex');
+    await tap(find.byTooltip('Pets'));
+    await tap(find.text('Save account'));
+    expect(
+      Ledger.decode(data!).receivablePeople.single.appearance.symbol,
+      CategorySymbol.pet,
+    );
+
+    Future<void> transaction(
+      String kind,
+      String value,
+      String save, {
+      String? loanLabel,
+      String? note,
+    }) async {
+      await tap(find.text(kind));
+      expect(find.text('Category'), findsNothing);
+      await tap(find.byType(DropdownButton<String>).first);
+      await tap(find.text('Alex').last);
+      if (loanLabel != null) {
+        await tap(find.byKey(const Key('receivable-loan')));
+        await tap(find.text(loanLabel).last);
+      }
+      await tester.enterText(find.byKey(const Key('amount')), value);
+      if (note != null) {
+        await tester.enterText(find.byKey(const Key('note')), note);
+      }
+      await tap(find.text(save));
+    }
+
+    Future<void> checkProfile(String status, String balance) async {
+      await tap(find.text('Alex'));
+      expect(find.text(status), findsWidgets);
+      expect(
+        find.descendant(
+          of: find.byType(ReceivableDetails),
+          matching: find.byType(CategoryIcon),
+        ),
+        findsNothing,
+      );
+      expect(find.text('Loan 1'), findsOneWidget);
+      expect(find.text('Loan 2'), findsOneWidget);
+      expect(find.text('₱70 / ₱70'), findsOneWidget);
+      expect(find.text('₱100 / $balance'), findsOneWidget);
+      expect(find.text('Lunch loan'), findsOneWidget);
+      await tap(find.byTooltip('Close'));
+    }
+
+    await transaction('Cash Out', '70', 'Save expense', note: 'Earlier loan');
+    await transaction('Cash Out', '100', 'Save expense', note: 'Lunch loan');
+    await checkProfile('Unpaid', '₱100');
+    await transaction(
+      'Cash In',
+      '40',
+      'Save Cash In',
+      loanLabel: 'Loan 2 · ₱100 remaining',
+    );
+    await checkProfile('Partially Paid', '₱60');
+    await transaction(
+      'Cash In',
+      '60',
+      'Save Cash In',
+      loanLabel: 'Loan 2 · ₱60 remaining',
+    );
+    await checkProfile('Paid', '₱0');
+    final saved = Ledger.decode(data!);
+    expect(saved.balance, 13000);
+    final loans = saved.loansFor(saved.receivablePeople.single.id);
+    expect(loans.map((loan) => loan.remaining), [7000, 0]);
+    expect(
+      saved.additions.map((payment) => payment.loanId),
+      everyElement(loans.last.expense.id),
+    );
+    expect(saved.on(DateTime.now()), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('Repayments stay on their selected loan and older backups keep their allocation', () {
+    const day = '2026-12-05';
+    const id = 'alex';
+    Expense loan(String name, int amount, String time) => Expense(
+      id: name,
+      amount: amount,
+      time: time,
+      category: Category.receivables,
+      note: name,
+      day: day,
+      counted: true,
+      personId: id,
+    );
+    IncomeCredit payment(
+      int amount,
+      String time, {
+      String? loanId,
+      String person = id,
+    }) => IncomeCredit(
+      'Paid',
+      amount,
+      day,
+      time: time,
+      category: Category.receivables,
+      personId: person,
+      loanId: loanId,
+    );
+    final ledger = const Ledger()
+        .withReceivablePerson(ReceivablePerson(id, Category.custom('Alex')))
+        .withReceivablePerson(ReceivablePerson('sam', Category.custom('Sam')))
+        .withExpense(loan('First', 10000, '08:00:00'))
+        .withExpense(loan('Second', 5000, '11:00:00'));
+    expect(ledger.balance, -15000);
+    expect(
+      () => ledger.addCredit(payment(1250, '10:00:00', loanId: 'Second')),
+      throwsFormatException,
+    );
+    expect(
+      () => ledger.addCredit(payment(2500, '12:00:00')),
+      throwsFormatException,
+    );
+    expect(
+      () => ledger.addCredit(
+        payment(2500, '12:00:00', loanId: 'Second', person: 'sam'),
+      ),
+      throwsFormatException,
+    );
+    final posted = ledger.addCredit(
+      payment(2500, '12:00:00', loanId: 'Second'),
+    );
+    final restored = Ledger.decode(posted.encode());
+    expect(restored.loansFor(id).map((loan) => loan.remaining), [10000, 2500]);
+    expect(restored.balance, -12500);
+    expect(() => restored.without('Second'), throwsFormatException);
+    expect(
+      () => restored.addCredit(payment(2501, '13:00:00', loanId: 'Second')),
+      throwsFormatException,
+    );
+    final edited = restored.changeCredit(
+      restored.additions.single,
+      payment(3000, '12:00:00', loanId: 'First'),
+    );
+    expect(edited.loansFor(id).map((loan) => loan.remaining), [7000, 5000]);
+    final backup = jsonDecode(ledger.encode()) as Map<String, dynamic>;
+    backup['funds'] = 12500;
+    backup['additions'] = [payment(12500, '12:00:00').toJson()];
+    final legacy = Ledger.decode(jsonEncode(backup));
+    expect(legacy.loansFor(id).map((loan) => loan.remaining), [0, 2500]);
+    final combined = legacy.addCredit(
+      payment(2500, '11:30:00', loanId: 'Second'),
+    );
+    expect(combined.loansFor(id).map((loan) => loan.remaining), [0, 0]);
   });
 
   test('A starting balance excludes earlier entries and survives a backup round trip', () {
@@ -277,7 +721,7 @@ void main() {
           ),
         );
     final restored = Ledger.decode(ledger.encode());
-    expect(categorySymbols, hasLength(30));
+    expect(categorySymbols.keys, unorderedEquals(CategorySymbol.values));
     expect(restored.entries.single.category.symbol, CategorySymbol.health);
     expect(restored.customCategories.single.symbol, CategorySymbol.health);
     final legacy = Ledger.decode(
@@ -344,25 +788,58 @@ void main() {
     await tester.enterText(find.byKey(const Key('amount')), '1000');
     await tester.tap(find.text('Set balance'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add expense'));
+    expect(find.text('Add expense'), findsNothing);
+    await tester.tap(find.text('Food'));
     await tester.pumpAndSettle();
+    expect(find.text('Quick add'), findsWidgets);
+    expect(find.text('Purchase time'), findsNothing);
+    expect(find.text('Use current location'), findsNothing);
+    expect(find.text('Date'), findsNothing);
+    expect(
+      tester.getTopLeft(find.byKey(const Key('amount'))).dy,
+      lessThan(tester.getTopLeft(find.byKey(const Key('note'))).dy),
+    );
     await tester.enterText(find.byKey(const Key('amount')), '60');
     await tester.enterText(find.byKey(const Key('note')), 'Coffee');
     await tester.ensureVisible(find.text('Save expense'));
     await tester.tap(find.text('Save expense'));
     await tester.pumpAndSettle();
     expect(Ledger.decode(data!).balance, 94000);
+    expect(Ledger.decode(data!).entries.single.category, Category.food);
+    expect(Ledger.decode(data!).entries.single.time, isNotNull);
     expect(find.text('₱940'), findsOneWidget);
-    await tester.tap(find.text('History').last);
+    await tester.tap(find.text('Ledger'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More categories'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<Object>, 'Food'));
     await tester.pumpAndSettle();
     expect(find.text('Coffee'), findsOneWidget);
     await tester.tap(find.text('Coffee'));
     await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(EntryForm),
+        matching: find.text('Transport'),
+      ),
+      findsNothing,
+    );
     await tester.enterText(find.byKey(const Key('amount')), '50');
+    await tester.ensureVisible(find.text('Save expense'));
     await tester.tap(find.text('Save expense'));
     await tester.pumpAndSettle();
     expect(Ledger.decode(data!).balance, 95000);
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(find.text('Me'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add expense'), findsNothing);
+    await tester.tap(find.text('Coffee'));
+    await tester.pumpAndSettle();
+    expect(find.byType(EntryForm), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Currency'));
     await tester.pumpAndSettle();
@@ -372,7 +849,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(Ledger.decode(data!).currency, LedgerCurrency.php);
 
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Currency'));
     await tester.pumpAndSettle();
@@ -382,12 +859,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(Ledger.decode(data!).currency, LedgerCurrency.usd);
     expect(Ledger.decode(data!).balance, 95000);
+    await tester.tap(find.text('Ledger'));
+    await tester.pumpAndSettle();
     expect(find.text('−US\$50'), findsNWidgets(2));
 
     await tester.tap(find.text('Coffee'));
     await tester.pumpAndSettle();
     expect(find.text('Amount (USD)'), findsOneWidget);
     await tester.enterText(find.byKey(const Key('amount')), '55');
+    await tester.ensureVisible(find.text('Save expense'));
     await tester.tap(find.text('Save expense'));
     await tester.pumpAndSettle();
     expect(Ledger.decode(data!).currency, LedgerCurrency.usd);

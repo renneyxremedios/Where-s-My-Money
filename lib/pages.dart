@@ -7,25 +7,25 @@ import 'currency.dart';
 import 'design.dart';
 import 'expense_location.dart';
 import 'ledger.dart';
-
-const incomeColor = Color(0xFF48A860);
-const expenseColor = Color(0xFFFF2C2C);
+import 'receivables_page.dart';
 
 class ExpenseRows extends StatelessWidget {
   const ExpenseRows({
     super.key,
     required this.currency,
     required this.entries,
-    required this.edit,
+    this.edit,
     this.empty = 'No expenses yet',
     this.hint = 'Your saved expenses will appear here.',
     this.openHistory,
+    this.receivablePerson,
   });
   final LedgerCurrency currency;
   final List<Expense> entries;
-  final ValueChanged<Expense> edit;
+  final ValueChanged<Expense>? edit;
   final String empty, hint;
   final VoidCallback? openHistory;
+  final ReceivablePerson? receivablePerson;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -87,9 +87,12 @@ class ExpenseRows extends StatelessWidget {
                         weight: FontWeight.w400,
                       ),
                     ),
-                    if (e.note.isNotEmpty)
+                    if (e.note.isNotEmpty || receivablePerson != null)
                       Text(
-                        e.category.label,
+                        [
+                          e.category.label,
+                          if (receivablePerson case final person?) person.name,
+                        ].join(' · '),
                         style: lettering(
                           12,
                           color: colors.onSurfaceVariant,
@@ -110,7 +113,7 @@ class ExpenseRows extends StatelessWidget {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           semanticsLabel: openHistory != null
-                              ? 'View location in History'
+                              ? 'View location in Ledger'
                               : pin.name.isEmpty
                               ? 'Open pin in Google Maps'
                               : 'Open ${pin.name} in Google Maps',
@@ -126,7 +129,7 @@ class ExpenseRows extends StatelessWidget {
                     color: expenseColor,
                   ),
                 ),
-                onTap: openHistory ?? () => edit(e),
+                onTap: openHistory ?? (edit == null ? null : () => edit!(e)),
               ),
             ],
           ),
@@ -230,6 +233,7 @@ class TodayPage extends StatelessWidget {
     required this.ledger,
     required this.day,
     required this.funds,
+    required this.moneyBreakdown,
     required this.add,
     required this.edit,
     required this.history,
@@ -237,14 +241,18 @@ class TodayPage extends StatelessWidget {
   });
   final Ledger ledger;
   final DateTime day;
-  final VoidCallback funds, history, custom;
+  final VoidCallback funds, moneyBreakdown, history, custom;
   final ValueChanged<Category> add;
   final ValueChanged<Expense> edit;
   @override
   Widget build(BuildContext context) {
     final entries = ledger.on(day);
-    final card = SpendingCard(ledger: ledger, day: day, onFunds: funds),
-        trend = TrendCard(ledger: ledger, day: day),
+    final card = SpendingCard(
+          ledger: ledger,
+          day: day,
+          onFunds: funds,
+          onMoneyBreakdown: moneyBreakdown,
+        ),
         quick = QuickAdd(
           add: add,
           custom: custom,
@@ -254,16 +262,9 @@ class TodayPage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  "Today's expenses",
-                  style: lettering(17, weight: FontWeight.bold),
-                ),
-              ),
-              TextButton(onPressed: history, child: const Text('History')),
-            ],
+          Text(
+            "Today's expenses",
+            style: lettering(17, weight: FontWeight.bold),
           ),
           ExpenseRows(
             currency: ledger.currency,
@@ -271,7 +272,7 @@ class TodayPage extends StatelessWidget {
             edit: edit,
             openHistory: history,
             empty: 'No expenses today',
-            hint: 'Tap Add expense to record your first purchase.',
+            hint: 'Choose a category in Quick add to record a purchase.',
           ),
         ],
       ),
@@ -286,18 +287,11 @@ class TodayPage extends StatelessWidget {
                 children: [
                   Expanded(child: card),
                   const SizedBox(width: 18),
-                  Expanded(child: trend),
+                  Expanded(child: quick),
                 ],
               ),
               const SizedBox(height: 18),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: quick),
-                  const SizedBox(width: 18),
-                  Expanded(child: activity),
-                ],
-              ),
+              activity,
             ],
           );
         }
@@ -307,8 +301,6 @@ class TodayPage extends StatelessWidget {
             const SizedBox(height: 14),
             quick,
             const SizedBox(height: 14),
-            trend,
-            const SizedBox(height: 14),
             activity,
           ],
         );
@@ -317,27 +309,183 @@ class TodayPage extends StatelessWidget {
   }
 }
 
-class HistoryPage extends StatefulWidget {
-  const HistoryPage({
+class LedgerPage extends StatefulWidget {
+  const LedgerPage({
     super.key,
     required this.ledger,
-    required this.edit,
-    required this.editCredit,
+    this.onFilterChanged,
+    this.edit,
+    this.editCredit,
+    this.addPerson,
+    this.openPerson,
   });
   final Ledger ledger;
-  final ValueChanged<Expense> edit;
-  final ValueChanged<IncomeCredit> editCredit;
+  final ValueChanged<Category?>? onFilterChanged;
+  final void Function(Expense expense, Category? filter)? edit;
+  final void Function(IncomeCredit credit, Category? filter)? editCredit;
+  final VoidCallback? addPerson;
+  final ValueChanged<ReceivablePerson>? openPerson;
   @override
-  State<HistoryPage> createState() => _HistoryPageState();
+  State<LedgerPage> createState() => _LedgerPageState();
 }
 
-class _HistoryPageState extends State<HistoryPage> {
+class _LedgerPageState extends State<LedgerPage> {
   Category? filter;
   bool moneyOnly = false;
+
+  void setFilter(Category? category, {bool cashInOnly = false}) {
+    setState(() {
+      filter = category;
+      moneyOnly = cashInOnly;
+    });
+    widget.onFilterChanged?.call(category);
+  }
+
+  Widget filterControls(Ledger ledger) => LayoutBuilder(
+    builder: (context, bounds) {
+      final colors = Theme.of(context).colorScheme;
+      final scaledWidth =
+          bounds.maxWidth * (14 / MediaQuery.textScalerOf(context).scale(14));
+      final categoryCount = scaledWidth >= 620
+          ? 3
+          : scaledWidth >= 430
+          ? 1
+          : 0;
+      final categories = ledger.categories;
+      final visible = [
+        null,
+        Category.receivables,
+        ...categories.take(categoryCount),
+      ];
+      final overflowSelected = moneyOnly || !visible.contains(filter);
+      final selectedOption = moneyOnly
+          ? _LedgerFilter.moneyIn
+          : overflowSelected
+          ? filter
+          : null;
+      final overflowOptions = <Object, String>{
+        _LedgerFilter.moneyIn: 'Money in',
+        for (final category in categories.skip(categoryCount))
+          category: category.label,
+      };
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final category in visible)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(category?.label ?? 'All'),
+                        selected: !moneyOnly && filter == category,
+                        showCheckmark: false,
+                        onSelected: (_) => setFilter(category),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          PopupMenuButton<Object>(
+            tooltip: 'More categories',
+            position: PopupMenuPosition.under,
+            offset: const Offset(0, 4),
+            color: colors.surface,
+            surfaceTintColor: Colors.transparent,
+            elevation: 5,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(13),
+              side: BorderSide(color: colors.outlineVariant),
+            ),
+            borderRadius: BorderRadius.circular(8),
+            onSelected: (value) => value == _LedgerFilter.moneyIn
+                ? setFilter(null, cashInOnly: true)
+                : setFilter(value as Category),
+            itemBuilder: (_) => [
+              for (final option in overflowOptions.entries)
+                PopupMenuItem(
+                  value: option.key,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          option.value,
+                          style: lettering(14, color: colors.onSurface),
+                        ),
+                      ),
+                      if (option.key == selectedOption) ...[
+                        const SizedBox(width: 8),
+                        Icon(Icons.check, size: 18, color: colors.primary),
+                      ],
+                    ],
+                  ),
+                ),
+            ],
+            child: Ink(
+              decoration: BoxDecoration(
+                color: overflowSelected
+                    ? colors.primaryContainer
+                    : colors.surface,
+                border: Border.all(color: colors.outlineVariant),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: categoryCount == 3 ? 104 : 60,
+                      ),
+                      child: Text(
+                        overflowSelected
+                            ? moneyOnly
+                                  ? 'Money in'
+                                  : filter!.label
+                            : 'More',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: lettering(13, color: colors.onSurface),
+                      ),
+                    ),
+                    Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: colors.onSurfaceVariant,
+                      size: 18,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
     final ledger = widget.ledger;
+    if (filter == Category.receivables && widget.openPerson != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          filterControls(ledger),
+          const SizedBox(height: 16),
+          ReceivablesPanel(
+            ledger: ledger,
+            addPerson: widget.addPerson,
+            openPerson: widget.openPerson!,
+          ),
+        ],
+      );
+    }
     final transactions =
         <({String day, String? time, Expense? expense, IncomeCredit? credit})>[
           if (!moneyOnly)
@@ -350,8 +498,8 @@ class _HistoryPageState extends State<HistoryPage> {
                 expense: expense,
                 credit: null,
               ),
-          if (filter == null)
-            for (final credit in [...ledger.additions, ...ledger.income])
+          for (final credit in [...ledger.additions, ...ledger.income])
+            if (filter == null || filter == credit.category)
               (
                 day: credit.day,
                 time: credit.time,
@@ -380,42 +528,13 @@ class _HistoryPageState extends State<HistoryPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final c in <Category?>[null, ...ledger.categories])
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    label: Text(c?.label ?? 'All'),
-                    selected: !moneyOnly && filter == c,
-                    onSelected: (_) => setState(() {
-                      filter = c;
-                      moneyOnly = false;
-                    }),
-                    showCheckmark: false,
-                  ),
-                ),
-              ChoiceChip(
-                label: const Text('Money in'),
-                selected: moneyOnly,
-                onSelected: (_) => setState(() {
-                  filter = null;
-                  moneyOnly = true;
-                }),
-                showCheckmark: false,
-              ),
-            ],
-          ),
-        ),
+        filterControls(ledger),
         const SizedBox(height: 16),
         if (days.isEmpty)
           Panel(
             child: ExpenseRows(
               currency: ledger.currency,
               entries: const [],
-              edit: widget.edit,
               empty: 'No matching transactions',
               hint: 'Saved expenses and added money appear here.',
             ),
@@ -442,26 +561,56 @@ class _HistoryPageState extends State<HistoryPage> {
                       ExpenseRows(
                         currency: ledger.currency,
                         entries: [expense],
-                        edit: widget.edit,
+                        receivablePerson: ledger.personFor(expense.personId),
+                        edit: widget.edit == null
+                            ? null
+                            : (entry) => widget.edit!(entry, filter),
                       ),
                     if (transaction.credit case final credit?)
                       ListTile(
-                        onTap: () => widget.editCredit(credit),
+                        onTap: widget.editCredit == null
+                            ? null
+                            : () => widget.editCredit!(credit, filter),
                         contentPadding: EdgeInsets.zero,
                         leading: const CircleAvatar(
                           backgroundColor: Color(0x1948A860),
                           child: Icon(Icons.add_rounded, color: incomeColor),
                         ),
                         title: Text(credit.title, style: lettering(15)),
-                        subtitle: Text(
-                          credit.time ?? 'Time not recorded',
-                          style: lettering(
-                            12,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
-                            weight: FontWeight.w400,
-                          ),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              [
+                                if (credit.category case final category?)
+                                  category.label,
+                                if (ledger.personFor(credit.personId)
+                                    case final person?)
+                                  person.name,
+                                if (ledger.additions.contains(credit))
+                                  credit.moneyType ?? defaultMoneyType,
+                                credit.time ?? 'Time not recorded',
+                              ].join(' · '),
+                              style: lettering(
+                                12,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                                weight: FontWeight.w400,
+                              ),
+                            ),
+                            if (credit.location case final pin?)
+                              TextButton.icon(
+                                onPressed: () => openExpenseMap(context, pin),
+                                icon: const Icon(
+                                  Icons.location_on_outlined,
+                                  size: 16,
+                                ),
+                                label: Text(
+                                  pin.name.isEmpty ? 'View pin' : pin.name,
+                                ),
+                              ),
+                          ],
                         ),
                         trailing: Text(
                           '+${ledger.currency.format(credit.amount)}',
@@ -521,6 +670,8 @@ class _HistoryPageState extends State<HistoryPage> {
   }
 }
 
+enum _LedgerFilter { moneyIn }
+
 class InsightsPage extends StatefulWidget {
   const InsightsPage({super.key, required this.ledger, required this.day});
   final Ledger ledger;
@@ -540,6 +691,7 @@ class _InsightsPageState extends State<InsightsPage> {
         : DateTime(end.year, end.month, end.day - end.weekday + 1);
     final entries = widget.ledger.entries.where(
       (e) =>
+          e.personId == null &&
           e.day.compareTo(dayKey(start)) >= 0 &&
           e.day.compareTo(dayKey(end)) <= 0,
     );
@@ -625,6 +777,8 @@ class _InsightsPageState extends State<InsightsPage> {
             ],
           ),
         ),
+        const SizedBox(height: 16),
+        TrendCard(ledger: widget.ledger, day: widget.day),
       ],
     );
   }

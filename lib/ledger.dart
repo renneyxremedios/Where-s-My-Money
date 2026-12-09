@@ -5,7 +5,10 @@ import 'package:intl/intl.dart';
 
 import 'currency.dart';
 
+part 'receivables.dart';
+
 enum CategorySymbol {
+  person,
   label,
   heart,
   health,
@@ -44,6 +47,10 @@ class Category {
   static const transport = Category._('transport');
   static const shopping = Category._('shopping');
   static const other = Category._('other');
+  static const receivables = Category._(
+    'receivables',
+    symbol: CategorySymbol.person,
+  );
   static const values = [food, transport, shopping, other];
   final String name;
   final CategorySymbol symbol;
@@ -72,6 +79,7 @@ class Category {
     return Category._('custom:$text', symbol: symbol, image: image);
   }
   static Category decode(String name) {
+    if (name == receivables.name) return receivables;
     if (name.startsWith('custom:')) return Category.custom(name.substring(7));
     return values.firstWhere(
       (c) => c.name == name,
@@ -195,12 +203,14 @@ class Expense {
     required this.counted,
     this.location,
     this.time,
+    this.moneyType,
+    this.personId,
   });
   final String id, note, day;
   final int amount;
   final Category category;
   final ExpenseLocation? location;
-  final String? time;
+  final String? time, moneyType, personId;
   // Existing expenses stay outside the balance when the opening amount is set.
   final bool counted;
   Map<String, dynamic> toJson() => {
@@ -212,6 +222,8 @@ class Expense {
     'counted': counted,
     if (location != null) 'location': location!.toJson(),
     if (time != null) 'time': time,
+    if (moneyType != null) 'moneyType': moneyType,
+    if (personId != null) 'personId': personId,
   };
   factory Expense.decode(
     Map<String, dynamic> m, {
@@ -234,6 +246,8 @@ class Expense {
       day: day,
       counted: m['counted'] as bool,
       time: decodeTime(m['time']),
+      moneyType: decodeMoneyType(m['moneyType']),
+      personId: m['personId'] as String?,
       location: m['location'] == null
           ? null
           : ExpenseLocation.decode(m['location']),
@@ -267,23 +281,63 @@ DateTime _decodeScheduleDay(String value) {
   return date;
 }
 
+const defaultMoneyType = 'Cash';
+const standardMoneyTypes = [defaultMoneyType, 'Debit', 'E-wallet'];
+const maxMoneyTypeLength = 32;
+
+String? decodeMoneyType(Object? value) {
+  if (value == null) return null;
+  if (value is! String ||
+      value.trim().isEmpty ||
+      value.length > maxMoneyTypeLength) {
+    throw const FormatException('Invalid money type');
+  }
+  return value.trim();
+}
+
+enum TransactionType {
+  cashIn('Cash In'),
+  cashOut('Cash Out');
+
+  const TransactionType(this.label);
+  final String label;
+}
+
 class IncomeCredit {
-  const IncomeCredit(this.title, this.amount, this.day, {this.time});
+  const IncomeCredit(
+    this.title,
+    this.amount,
+    this.day, {
+    this.time,
+    this.moneyType,
+    this.category,
+    this.location,
+    this.personId,
+    this.loanId,
+  });
 
   final String title, day;
   final int amount;
-  final String? time;
+  final String? time, moneyType, personId, loanId;
+  final Category? category;
+  final ExpenseLocation? location;
 
   Map<String, dynamic> toJson() => {
     'title': title,
     'amount': amount,
     'day': day,
     if (time != null) 'time': time,
+    if (moneyType != null) 'moneyType': moneyType,
+    if (category != null) 'category': category!.name,
+    if (location != null) 'location': location!.toJson(),
+    if (personId != null) 'personId': personId,
+    if (loanId != null) 'loanId': loanId,
   };
 
   factory IncomeCredit.decode(
     Map<String, dynamic> data, {
     bool allowZero = false,
+    List<Category> categories = const [],
   }) {
     final title = data['title'] as String;
     final amount = data['amount'] as int;
@@ -294,7 +348,21 @@ class IncomeCredit {
         amount > maxAmount) {
       throw const FormatException('Invalid income credit');
     }
-    return IncomeCredit(title, amount, day, time: decodeTime(data['time']));
+    return IncomeCredit(
+      title,
+      amount,
+      day,
+      time: decodeTime(data['time']),
+      moneyType: decodeMoneyType(data['moneyType']),
+      personId: data['personId'] as String?,
+      loanId: data['loanId'] as String?,
+      category: data['category'] == null
+          ? null
+          : Category.resolve(data['category'] as String, categories),
+      location: data['location'] == null
+          ? null
+          : ExpenseLocation.decode(data['location']),
+    );
   }
 }
 
@@ -412,6 +480,7 @@ class Ledger {
     this.income = const [],
     this.additions = const [],
     this.customCategories = const [],
+    this.receivablePeople = const [],
   });
   final LedgerCurrency currency;
   // Opening balance plus top-ups, in hundredths of the ledger currency.
@@ -419,19 +488,64 @@ class Ledger {
   final List<Expense> entries;
   final List<PaymentSchedule> schedules;
   final List<IncomeCredit> income;
-  // Recorded cash additions are already included in funds.
+  // Recorded manual additions are already included in funds.
   final List<IncomeCredit> additions;
   final List<Category> customCategories;
+  final List<ReceivablePerson> receivablePeople;
+  List<String> get moneyTypes => {
+    for (final type in standardMoneyTypes) type.toLowerCase(): type,
+    for (final type in [
+      ...additions.map((credit) => credit.moneyType),
+      ...entries.map((expense) => expense.moneyType),
+    ].whereType<String>())
+      if (!standardMoneyTypes.any(
+        (standard) => standard.toLowerCase() == type.toLowerCase(),
+      ))
+        type.toLowerCase(): type,
+  }.values.toList();
+
+  Map<String, int> get addedMoneyByType {
+    final names = {for (final type in moneyTypes) type.toLowerCase(): type};
+    final totals = <String, int>{};
+    var recordedTotal = 0;
+    for (final credit in additions) {
+      final type = names[credit.moneyType?.toLowerCase()] ?? defaultMoneyType;
+      totals.update(
+        type,
+        (sum) => sum + credit.amount,
+        ifAbsent: () => credit.amount,
+      );
+      recordedTotal += credit.amount;
+    }
+    final olderFunds = (funds ?? 0) - recordedTotal;
+    if (olderFunds > 0) {
+      totals.update(
+        defaultMoneyType,
+        (sum) => sum + olderFunds,
+        ifAbsent: () => olderFunds,
+      );
+    }
+    return {
+      for (final type in moneyTypes)
+        if (totals.containsKey(type)) type: totals[type]!,
+    };
+  }
+
   List<Category> get categories => [
-    ...Category.values,
+    ...Category.values.where((category) => category != Category.other),
     ...{
       ...customCategories,
       ...entries.map((e) => e.category).where((c) => c.isCustom),
+      ...additions
+          .map((credit) => credit.category)
+          .whereType<Category>()
+          .where((c) => c.isCustom),
       ...schedules
           .map((s) => s.category)
           .whereType<Category>()
           .where((c) => c.isCustom),
     },
+    Category.other,
   ];
   int? get balance => funds == null
       ? null
@@ -441,7 +555,7 @@ class Ledger {
   static int total(Iterable<Expense> expenses) =>
       expenses.fold(0, (v, e) => v + e.amount);
   List<Expense> on(DateTime day) =>
-      entries.where((e) => e.day == dayKey(day)).toList();
+      entries.where((e) => e.personId == null && e.day == dayKey(day)).toList();
   Ledger _copy({
     LedgerCurrency? currency,
     int? funds,
@@ -450,6 +564,7 @@ class Ledger {
     List<IncomeCredit>? income,
     List<IncomeCredit>? additions,
     List<Category>? customCategories,
+    List<ReceivablePerson>? receivablePeople,
   }) => Ledger(
     currency: currency ?? this.currency,
     funds: funds ?? this.funds,
@@ -458,6 +573,7 @@ class Ledger {
     income: income ?? this.income,
     additions: additions ?? this.additions,
     customCategories: customCategories ?? this.customCategories,
+    receivablePeople: receivablePeople ?? this.receivablePeople,
   );
 
   Ledger withCurrency(LedgerCurrency currency) => _copy(currency: currency);
@@ -466,11 +582,12 @@ class Ledger {
     if (!category.isCustom) {
       throw const FormatException('Enter a custom category.');
     }
-    if (categories.any(
-      (c) =>
-          (c.isCustom ? c.customName : c.name).toLowerCase() ==
-          category.customName.toLowerCase(),
-    )) {
+    if (category.customName.toLowerCase() == Category.receivables.name ||
+        categories.any(
+          (c) =>
+              (c.isCustom ? c.customName : c.name).toLowerCase() ==
+              category.customName.toLowerCase(),
+        )) {
       throw const FormatException('This category already exists.');
     }
     return _copy(customCategories: [...customCategories, category]);
@@ -485,6 +602,12 @@ class Ledger {
     if (index < 0) {
       throw const FormatException('This money entry is no longer available.');
     }
+    if (replacement?.personId != null &&
+        replacement?.loanId == null &&
+        (original.loanId != null ||
+            replacement!.personId != original.personId)) {
+      throw const FormatException('Choose the loan being repaid.');
+    }
     final updated = [...credits];
     if (replacement == null) {
       updated.removeAt(index);
@@ -496,43 +619,61 @@ class Ledger {
     if (nextFunds < 0 || nextFunds > 9000000000000) {
       throw const FormatException('Balance limit exceeded');
     }
-    return _copy(funds: nextFunds, additions: updated);
+    return _copy(funds: nextFunds, additions: updated)._checkReceivables();
   }
 
-  Ledger addFunds(int amount, {DateTime? at}) {
-    if (amount < 0 || amount > maxAmount) {
+  Ledger addFunds(
+    int amount, {
+    DateTime? at,
+    String moneyType = defaultMoneyType,
+  }) {
+    final date = at ?? DateTime.now();
+    return addCredit(
+      IncomeCredit(
+        funds == null ? 'Starting balance' : 'Added money',
+        amount,
+        dayKey(date),
+        time: timeKey(date),
+        moneyType: moneyType.trim(),
+      ),
+    );
+  }
+
+  Ledger addCredit(IncomeCredit credit) {
+    if (credit.amount < 0 || credit.amount > maxAmount) {
       throw const FormatException('Invalid added amount');
     }
-    final next = (funds ?? 0) + amount;
+    if (credit.personId != null && credit.loanId == null) {
+      throw const FormatException('Choose the loan being repaid.');
+    }
+    final moneyType = credit.moneyType;
+    if (moneyType != null &&
+        (moneyType.trim().isEmpty || moneyType.length > maxMoneyTypeLength)) {
+      throw const FormatException('Invalid money type');
+    }
+    final next = (funds ?? 0) + credit.amount;
     if (next > 9000000000000) {
       throw const FormatException('Balance limit exceeded');
     }
-    final date = at ?? DateTime.now();
     return _copy(
       funds: next,
-      additions: [
-        IncomeCredit(
-          funds == null ? 'Starting balance' : 'Added money',
-          amount,
-          dayKey(date),
-          time: timeKey(date),
-        ),
-        ...additions,
-      ],
-    );
+      additions: [credit, ...additions],
+    )._checkReceivables();
   }
 
   Ledger withExpense(Expense e) {
     final exists = entries.any((old) => old.id == e.id);
     return _copy(
+      funds: e.personId == null ? null : (funds ?? 0),
       entries: exists
           ? [for (final old in entries) old.id == e.id ? e : old]
           : [e, ...entries],
-    );
+    )._checkReceivables();
   }
 
   Ledger without(String id) =>
-      _copy(entries: entries.where((e) => e.id != id).toList());
+      _copy(entries: entries.where((e) => e.id != id).toList())
+          ._checkReceivables();
 
   Ledger withSchedule(PaymentSchedule schedule) => _copy(
     schedules: [...schedules.where((old) => old.id != schedule.id), schedule],
@@ -599,6 +740,10 @@ class Ledger {
       'additions': additions.map((credit) => credit.toJson()).toList(),
     if (customCategories.isNotEmpty)
       'customCategories': customCategories.map((c) => c.toJson()).toList(),
+    if (receivablePeople.isNotEmpty)
+      'receivablePeople': receivablePeople
+          .map((person) => person.toJson())
+          .toList(),
   });
   static Ledger decode(String raw) {
     final m = jsonDecode(raw);
@@ -615,6 +760,9 @@ class Ledger {
     }
     final customCategories = ((m['customCategories'] ?? const []) as List)
         .map(Category.decodeDefinition)
+        .toList();
+    final people = ((m['receivablePeople'] ?? const []) as List)
+        .map(ReceivablePerson.decode)
         .toList();
     final entries = (m['expenses'] as List)
         .map(
@@ -640,6 +788,7 @@ class Ledger {
           (item) => IncomeCredit.decode(
             item as Map<String, dynamic>,
             allowZero: true,
+            categories: customCategories,
           ),
         )
         .toList();
@@ -664,6 +813,7 @@ class Ledger {
       income: income,
       additions: additions,
       customCategories: customCategories,
-    );
+      receivablePeople: people,
+    )._checkReceivables();
   }
 }

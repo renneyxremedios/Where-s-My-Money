@@ -56,25 +56,41 @@ class CurrencyPicker extends StatelessWidget {
   }
 }
 
+typedef MoneyAddition = ({int amount, String moneyType});
+
 class EntryForm extends StatefulWidget {
   const EntryForm({
     super.key,
     this.expense,
     this.initialCategory,
+    this.quick = false,
+    this.lockCategory = false,
+    this.type = TransactionType.cashOut,
+    this.chooseCustomCategory,
     this.fundsTitle,
     this.allowZero = false,
     this.credit,
+    this.moneyTypes,
+    this.receivablePeople = const [],
+    this.receivableLoans,
+    this.validateTransaction,
     this.categories = Category.values,
     required this.currency,
     required this.counted,
   });
   final Expense? expense;
   final IncomeCredit? credit;
+  final List<String>? moneyTypes;
+  final List<ReceivablePerson> receivablePeople;
+  final List<ReceivableLoan> Function(String)? receivableLoans;
+  final void Function(Object)? validateTransaction;
   final List<Category> categories;
   final Category? initialCategory;
+  final TransactionType type;
+  final Future<Category?> Function()? chooseCustomCategory;
   final String? fundsTitle;
   final LedgerCurrency currency;
-  final bool allowZero, counted;
+  final bool allowZero, counted, quick, lockCategory;
   @override
   State<EntryForm> createState() => _EntryFormState();
 }
@@ -94,12 +110,41 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
   late final note = TextEditingController(
     text: widget.credit?.title ?? widget.expense?.note ?? '',
   );
-  late ExpenseLocation? location = widget.expense?.location;
+  late ExpenseLocation? location =
+      widget.expense?.location ?? widget.credit?.location;
   late final placeName = TextEditingController(text: location?.name ?? '');
   bool findingLocation = false;
+  late String moneyType =
+      widget.moneyTypes?.firstWhere(
+        (type) =>
+            type.toLowerCase() ==
+            (widget.credit?.moneyType ?? widget.expense?.moneyType)
+                ?.toLowerCase(),
+        orElse: () => defaultMoneyType,
+      ) ??
+      defaultMoneyType;
+  String? customMoneyType;
+  late String? personId = widget.expense?.personId ?? widget.credit?.personId;
+  late String? loanSelection =
+      widget.credit?.loanId ?? (allowsOriginalAllocation ? '' : null);
+  String? personError, loanError, transactionError;
+  bool get allowsOriginalAllocation =>
+      widget.credit?.personId != null &&
+      widget.credit!.personId == personId &&
+      widget.credit!.loanId == null;
   String? locationError;
   late Category category =
-      widget.expense?.category ?? widget.initialCategory ?? Category.food;
+      widget.expense?.category ??
+      widget.credit?.category ??
+      widget.initialCategory ??
+      Category.food;
+  late TransactionType type = widget.credit == null
+      ? widget.type
+      : TransactionType.cashIn;
+  bool get isCashOut => type == TransactionType.cashOut;
+  bool get hasCategory =>
+      widget.fundsTitle == null &&
+      (widget.credit == null || widget.credit!.category != null);
   late DateTime day = widget.credit != null
       ? DateTime.parse(widget.credit!.day)
       : widget.expense == null
@@ -216,38 +261,380 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
       return;
     }
     if (widget.fundsTitle != null) {
-      Navigator.pop(context, cents);
+      Navigator.pop(context, (amount: cents, moneyType: moneyType));
       return;
     }
-    if (widget.credit != null) {
-      if (note.text.trim().isEmpty) {
+    final isReceivable = category == Category.receivables;
+    if (isReceivable && personId == null) {
+      setState(() => personError = 'Choose a person.');
+      return;
+    }
+    if (isReceivable && !isCashOut && loanSelection == null) {
+      setState(() => loanError = 'Choose the loan being repaid.');
+      return;
+    }
+    final now = widget.quick ? DateTime.now() : null;
+    final date = dayKey(now ?? day);
+    final entryTime = now == null ? time : timeKey(now);
+    final description = note.text.trim();
+    final pin = location == null
+        ? null
+        : ExpenseLocation(
+            location!.latitude,
+            location!.longitude,
+            name: placeName.text.trim(),
+          );
+    if (!isCashOut) {
+      if (widget.credit != null && description.isEmpty) {
         setState(() => error = 'Enter a name for this money entry.');
         return;
       }
-      Navigator.pop(
-        context,
-        IncomeCredit(note.text.trim(), cents, dayKey(day), time: time),
+      submitTransaction(
+        IncomeCredit(
+          description.isEmpty ? 'Cash In' : description,
+          cents,
+          date,
+          time: entryTime,
+          moneyType: widget.moneyTypes == null
+              ? widget.credit?.moneyType
+              : moneyType,
+          category: hasCategory ? category : null,
+          location: pin,
+          personId: isReceivable ? personId : null,
+          loanId: isReceivable && loanSelection != '' ? loanSelection : null,
+        ),
       );
       return;
     }
-    Navigator.pop(
-      context,
+    submitTransaction(
       Expense(
         id: widget.expense?.id ?? newId(),
         amount: cents,
         category: category,
-        note: note.text.trim(),
-        location: location == null
-            ? null
-            : ExpenseLocation(
-                location!.latitude,
-                location!.longitude,
-                name: placeName.text.trim(),
-              ),
-        day: dayKey(day),
-        time: time,
-        counted: widget.expense?.counted ?? widget.counted,
+        note: description,
+        location: pin,
+        day: date,
+        time: entryTime,
+        counted: isReceivable || (widget.expense?.counted ?? widget.counted),
+        moneyType: widget.quick ? null : moneyType,
+        personId: isReceivable ? personId : null,
       ),
+    );
+  }
+
+  void submitTransaction(Object transaction) {
+    try {
+      widget.validateTransaction?.call(transaction);
+    } on FormatException catch (error) {
+      setState(() => transactionError = error.message);
+      return;
+    }
+    Navigator.pop(context, transaction);
+  }
+
+  Widget personEntry() => InputDecorator(
+    decoration: InputDecoration(labelText: 'Person', errorText: personError),
+    child: DropdownButtonHideUnderline(
+      child: DropdownButton<String>(
+        value: personId,
+        isDense: true,
+        isExpanded: true,
+        hint: const Text('Choose a person'),
+        items: [
+          for (final person in widget.receivablePeople)
+            DropdownMenuItem(
+              value: person.id,
+              child: Row(
+                children: [
+                  CategoryIcon(person.appearance, size: 24),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(person.name, overflow: TextOverflow.ellipsis),
+                  ),
+                ],
+              ),
+            ),
+        ],
+        onChanged: (value) => setState(() {
+          if (value != personId) loanSelection = null;
+          personId = value;
+          personError = null;
+          loanError = null;
+          transactionError = null;
+        }),
+      ),
+    ),
+  );
+
+  Widget loanEntry() {
+    final loans = widget.receivableLoans!(personId!)
+        .where((loan) => loan.remaining > 0)
+        .toList();
+    String label(ReceivableLoan loan) =>
+        'Loan ${loan.number} · ${widget.currency.format(loan.remaining)} remaining';
+    return InputDecorator(
+      decoration: InputDecoration(labelText: 'Loan', errorText: loanError),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          key: const Key('receivable-loan'),
+          value: loanSelection,
+          isDense: true,
+          isExpanded: true,
+          hint: const Text('Choose a loan'),
+          disabledHint: const Text('No outstanding loans'),
+          selectedItemBuilder: (_) => [
+            if (allowsOriginalAllocation) const Text('Original allocation'),
+            for (final loan in loans)
+              Text(label(loan), overflow: TextOverflow.ellipsis),
+          ],
+          items: [
+            if (allowsOriginalAllocation)
+              const DropdownMenuItem(
+                value: '',
+                child: Text('Original allocation'),
+              ),
+            for (final loan in loans)
+              DropdownMenuItem(
+                value: loan.expense.id,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(label(loan), overflow: TextOverflow.ellipsis),
+                    Text(
+                      [
+                        DateFormat.yMMMd().format(
+                          DateTime.parse(loan.expense.day),
+                        ),
+                        if (loan.expense.note.isNotEmpty) loan.expense.note,
+                      ].join(' · '),
+                      style: lettering(12),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+          ],
+          onChanged: loans.isEmpty && !allowsOriginalAllocation
+              ? null
+              : (value) => setState(() {
+                  loanSelection = value;
+                  loanError = null;
+                  transactionError = null;
+                }),
+        ),
+      ),
+    );
+  }
+
+  Widget moneyTypeEntry() {
+    final types = [...widget.moneyTypes!, ?customMoneyType];
+    return InputDecorator(
+      decoration: const InputDecoration(labelText: 'Money type'),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: moneyType,
+          isExpanded: true,
+          isDense: true,
+          items: [
+            for (final type in types)
+              DropdownMenuItem(
+                value: type,
+                child: Text(type, overflow: TextOverflow.ellipsis),
+              ),
+            const DropdownMenuItem(value: '', child: Text('Add custom type…')),
+          ],
+          onChanged: (type) async {
+            if (type == null) return;
+            if (type.isNotEmpty) {
+              setState(() => moneyType = type);
+              return;
+            }
+            final custom = await showDialog<String>(
+              context: context,
+              builder: (_) => const _MoneyTypeDialog(),
+            );
+            if (!mounted || custom == null) return;
+            final existing = types
+                .where((type) => type.toLowerCase() == custom.toLowerCase())
+                .firstOrNull;
+            setState(() {
+              if (existing == null) customMoneyType = custom;
+              moneyType = existing ?? custom;
+            });
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget noteEntry() => TextField(
+    key: const Key('note'),
+    controller: note,
+    focusNode: noteFocus,
+    maxLength: 120,
+    decoration: InputDecoration(
+      labelText: widget.credit == null ? 'Note (optional)' : 'Name',
+      hintText: isCashOut ? 'e.g. Coffee' : 'e.g. Added money',
+      counterText: '',
+    ),
+    textInputAction: TextInputAction.done,
+    onSubmitted: useFullScreenEntry && !widget.quick
+        ? (_) => openKeypad()
+        : null,
+  );
+
+  Future<void> selectCategory(Category selected) async {
+    final choose = widget.chooseCustomCategory;
+    final next = selected == Category.other && choose != null
+        ? await choose()
+        : selected;
+    if (mounted && next != null) setState(() => category = next);
+  }
+
+  Widget categoryEntry() {
+    final colors = Theme.of(context).colorScheme;
+    final categories = widget.lockCategory
+        ? [category]
+        : {
+            ...widget.categories.where((item) => item != Category.other),
+            if (category != Category.other) category,
+            Category.other,
+          };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Category', style: lettering(14)),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final item in categories)
+              SizedBox(
+                width: 100,
+                child: Semantics(
+                  selected: item == category,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(13),
+                    onTap: widget.lockCategory
+                        ? null
+                        : () => selectCategory(item),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 9),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(
+                          color: item == category
+                              ? colors.primary
+                              : Colors.transparent,
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          CategoryIcon(item, size: 36),
+                          const SizedBox(height: 6),
+                          Text(
+                            item.label,
+                            textAlign: TextAlign.center,
+                            style: lettering(
+                              11,
+                              color: item == category
+                                  ? colors.primary
+                                  : colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget transactionTypeEntry() {
+    final colors = Theme.of(context).colorScheme;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Transaction type', style: lettering(14)),
+        const SizedBox(height: 10),
+        Material(
+          color: colors.surfaceContainerHighest,
+          shape: const StadiumBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: AnimatedAlign(
+                  duration: duration,
+                  curve: Curves.easeInOut,
+                  alignment: isCashOut
+                      ? Alignment.centerRight
+                      : Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor: 0.5,
+                    heightFactor: 1,
+                    child: AnimatedContainer(
+                      duration: duration,
+                      decoration: ShapeDecoration(
+                        color: transactionColor(type),
+                        shape: const StadiumBorder(),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  for (final option in TransactionType.values)
+                    Expanded(
+                      child: Semantics(
+                        button: true,
+                        selected: type == option,
+                        child: InkWell(
+                          overlayColor: const WidgetStatePropertyAll(
+                            Colors.transparent,
+                          ),
+                          splashFactory: NoSplash.splashFactory,
+                          onTap: () => setState(() => type = option),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 44),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 10,
+                              ),
+                              child: Center(
+                                child: Text(
+                                  option.label,
+                                  textAlign: TextAlign.center,
+                                  style: lettering(
+                                    12,
+                                    color: type == option
+                                        ? Colors.black
+                                        : colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -261,8 +648,11 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
         autofocus: true,
         maxLength: 12,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        textInputAction: TextInputAction.done,
-        onSubmitted: (_) => save(),
+        textInputAction: widget.fundsTitle == null
+            ? TextInputAction.next
+            : TextInputAction.done,
+        onSubmitted: (_) =>
+            widget.fundsTitle == null ? noteFocus.requestFocus() : save(),
         style: lettering(32, weight: FontWeight.bold),
         decoration: InputDecoration(
           labelText: label,
@@ -326,14 +716,16 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final isExpense = widget.fundsTitle == null && widget.credit == null;
+    final isTransaction = widget.fundsTitle == null;
     final colors = Theme.of(context).colorScheme;
     final title =
         widget.fundsTitle ??
         (widget.credit != null
             ? 'Edit money'
+            : widget.quick
+            ? 'Quick add'
             : widget.expense == null
-            ? 'Add expense'
+            ? type.label
             : 'Edit expense');
     return Padding(
       padding: EdgeInsets.only(
@@ -349,7 +741,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (!useFullScreenEntry && isExpense)
+              if (!useFullScreenEntry && isTransaction)
                 Center(
                   child: Container(
                     width: 36,
@@ -390,55 +782,44 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
-              if (isExpense) ...[
+              if (hasCategory && category != Category.receivables) ...[
                 const SizedBox(height: 20),
-                Text('Category', style: lettering(14)),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final c in widget.categories)
-                      SizedBox(
-                        width: 100,
-                        child: Semantics(
-                          selected: c == category,
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(13),
-                            onTap: () => setState(() => category = c),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 9),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(13),
-                                border: Border.all(
-                                  color: c == category
-                                      ? colors.primary
-                                      : Colors.transparent,
-                                ),
-                              ),
-                              child: Column(
-                                children: [
-                                  CategoryIcon(c, size: 36),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    c.label,
-                                    style: lettering(
-                                      11,
-                                      color: c == category
-                                          ? colors.primary
-                                          : colors.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
+                if (widget.quick)
+                  LayoutBuilder(
+                    builder: (context, bounds) => Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        categoryEntry(),
+                        SizedBox(
+                          width:
+                              (bounds.maxWidth < 270
+                                      ? bounds.maxWidth
+                                      : bounds.maxWidth - 112)
+                                  .clamp(0.0, 245.0),
+                          child: transactionTypeEntry(),
                         ),
-                      ),
-                  ],
-                ),
+                      ],
+                    ),
+                  )
+                else
+                  categoryEntry(),
               ],
-              if (isExpense || widget.credit != null) ...[
+              if (category == Category.receivables) ...[
+                const SizedBox(height: 14),
+                personEntry(),
+                if (!isCashOut && personId != null) ...[
+                  const SizedBox(height: 14),
+                  loanEntry(),
+                ],
+              ],
+              const SizedBox(height: 18),
+              amountEntry(),
+              if (!widget.quick && widget.moneyTypes != null) ...[
+                const SizedBox(height: 16),
+                moneyTypeEntry(),
+              ],
+              if (!widget.quick && isTransaction) ...[
                 const SizedBox(height: 12),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -466,7 +847,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.access_time_rounded, size: 20),
-                  title: Text(isExpense ? 'Purchase time' : 'Time'),
+                  title: const Text('Time'),
                   trailing: Text(time ?? 'Not recorded'),
                   onTap: () async {
                     FocusScope.of(context).unfocus();
@@ -486,22 +867,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                     }
                   },
                 ),
-                TextField(
-                  key: const Key('note'),
-                  controller: note,
-                  focusNode: noteFocus,
-                  maxLength: 120,
-                  decoration: InputDecoration(
-                    labelText: isExpense ? 'Note (optional)' : 'Name',
-                    hintText: isExpense ? 'e.g. Coffee' : 'e.g. Added money',
-                    counterText: '',
-                  ),
-                  textInputAction: useFullScreenEntry
-                      ? TextInputAction.done
-                      : TextInputAction.next,
-                  onSubmitted: useFullScreenEntry ? (_) => openKeypad() : null,
-                ),
-                if (isExpense) ...[
+                if (hasCategory) ...[
                   if (location case final pin?) ...[
                     ListTile(
                       contentPadding: EdgeInsets.zero,
@@ -532,13 +898,25 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                           : null,
                     ),
                   ] else
-                    TextButton.icon(
-                      onPressed: findingLocation ? null : pinLocation,
-                      icon: const Icon(Icons.my_location_outlined, size: 18),
-                      label: Text(
-                        findingLocation
-                            ? 'Finding your location…'
-                            : 'Use current location',
+                    Semantics(
+                      button: true,
+                      enabled: !findingLocation,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(13),
+                        onTap: findingLocation ? null : pinLocation,
+                        child: InputDecorator(
+                          decoration: const InputDecoration(
+                            prefixIcon: Icon(
+                              Icons.my_location_outlined,
+                              size: 20,
+                            ),
+                          ),
+                          child: Text(
+                            findingLocation
+                                ? 'Finding your location…'
+                                : 'Use current location',
+                          ),
+                        ),
                       ),
                     ),
                   if (locationError != null)
@@ -551,8 +929,14 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                     ),
                 ],
               ],
-              const SizedBox(height: 18),
-              amountEntry(),
+              if (isTransaction) ...[const SizedBox(height: 16), noteEntry()],
+              if (transactionError case final message?) ...[
+                const SizedBox(height: 12),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(message, style: TextStyle(color: colors.error)),
+                ),
+              ],
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
@@ -561,15 +945,18 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                   child: Text(
                     widget.credit != null
                         ? 'Save changes'
-                        : isExpense
-                        ? 'Save expense'
+                        : isTransaction
+                        ? isCashOut
+                              ? 'Save expense'
+                              : 'Save Cash In'
                         : widget.allowZero
                         ? 'Set balance'
                         : 'Add money',
                   ),
                 ),
               ),
-              if (widget.expense != null || widget.credit != null)
+              if (widget.expense != null || widget.credit != null) ...[
+                const SizedBox(height: 12),
                 Center(
                   child: TextButton.icon(
                     icon: const Icon(Icons.delete_outline, size: 17),
@@ -594,12 +981,45 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                     },
                   ),
                 ),
+              ],
             ],
           ),
         ),
       ),
     );
   }
+}
+
+class _MoneyTypeDialog extends StatefulWidget {
+  const _MoneyTypeDialog();
+
+  @override
+  State<_MoneyTypeDialog> createState() => _MoneyTypeDialogState();
+}
+
+class _MoneyTypeDialogState extends State<_MoneyTypeDialog> {
+  String name = '';
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Custom money type'),
+    content: TextField(
+      autofocus: true,
+      maxLength: maxMoneyTypeLength,
+      decoration: const InputDecoration(labelText: 'Name'),
+      onChanged: (value) => setState(() => name = value.trim()),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: name.isEmpty ? null : () => Navigator.pop(context, name),
+        child: const Text('Use type'),
+      ),
+    ],
+  );
 }
 
 Future<bool> confirm(

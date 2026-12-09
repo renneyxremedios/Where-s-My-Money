@@ -10,10 +10,12 @@ import 'package:intl/intl.dart';
 import 'currency.dart';
 import 'category_form.dart';
 import 'design.dart';
+import 'device_preview.dart';
 import 'forms.dart';
 import 'ledger.dart';
 import 'pages.dart';
 import 'planner.dart';
+import 'receivables_page.dart';
 import 'storage.dart';
 import 'web_startup.dart'
     if (dart.library.js_interop) 'web_startup_browser.dart';
@@ -31,6 +33,10 @@ class _MoneyAppState extends State<MoneyApp> with WidgetsBindingObserver {
   final tracker = GlobalKey<_TrackerHomeState>();
   bool? darkMode;
   bool savingAppearance = false;
+  DeviceViewport viewport = DeviceViewport.actual;
+
+  void selectViewport(DeviceViewport selected) =>
+      setState(() => viewport = selected);
 
   @override
   void initState() {
@@ -82,8 +88,13 @@ class _MoneyAppState extends State<MoneyApp> with WidgetsBindingObserver {
     theme: lightMoneyTheme,
     darkTheme: darkMoneyTheme,
     themeMode: darkMode == true ? ThemeMode.dark : ThemeMode.light,
-    builder: (context, child) =>
-        darkMode == null ? const ColoredBox(color: Colors.white) : child!,
+    builder: (context, child) {
+      if (darkMode == null) return const ColoredBox(color: Colors.white);
+      if (devicePreviewEnabled) {
+        return DevicePreviewFrame(viewport: viewport, child: child!);
+      }
+      return child!;
+    },
     routes: {'/': (_) => TrackerHome(key: tracker)},
     onGenerateInitialRoutes: (_) => [
       MaterialPageRoute<void>(
@@ -112,50 +123,64 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   bool loadError = false, saving = false;
   bool startupFinished = kIsWeb;
   bool webStartupReleased = false;
-  var today = dayOf(DateTime.now());
-  int tab = 0, readGeneration = 0;
-  Timer? midnight;
+  var now = DateTime.now();
+  DateTime get today => dayOf(now);
+  TrackerTab tab = TrackerTab.today;
+  Category? ledgerCategory;
+  int readGeneration = 0;
+  Timer? clock;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    scheduleDay();
+    scheduleClock();
     load();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    midnight?.cancel();
+    clock?.cancel();
     super.dispose();
   }
 
-  void scheduleDay() {
-    midnight?.cancel();
-    final now = DateTime.now();
-    today = dayOf(now);
-    midnight = Timer(
-      DateTime(now.year, now.month, now.day + 1).difference(now),
-      () {
-        if (!mounted) return;
-        setState(scheduleDay);
-        if (!saving) unawaited(load());
-      },
-    );
+  void scheduleClock() {
+    clock?.cancel();
+    now = DateTime.now();
+    final next = [5, 12, 13, 17, 24]
+        .map((hour) => DateTime(now.year, now.month, now.day, hour))
+        .firstWhere((boundary) => boundary.isAfter(now));
+    clock = Timer(next.difference(now), () {
+      if (!mounted) return;
+      final previousDay = today;
+      setState(scheduleClock);
+      if (today != previousDay && !saving) unawaited(load());
+    });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      setState(scheduleDay);
+      setState(scheduleClock);
       if (!saving) load();
     }
   }
 
   void openToday() {
     Navigator.of(context).popUntil((route) => route.isFirst);
-    setState(() => tab = 0);
+    selectTab(TrackerTab.today);
+    setState(() {
+      scheduleClock();
+    });
     load();
+  }
+
+  void selectTab(TrackerTab selected) {
+    if (tab == selected) return;
+    setState(() {
+      tab = selected;
+      ledgerCategory = null;
+    });
   }
 
   Future<void> load() async {
@@ -272,60 +297,135 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> expense({Expense? existing, Category? category}) async {
+  Future<void> expense({
+    Expense? existing,
+    Category? category,
+    bool quick = false,
+    TransactionType type = TransactionType.cashOut,
+  }) async {
+    final isReceivable =
+        (existing?.category ?? category) == Category.receivables;
+    if (isReceivable && ledger!.receivablePeople.isEmpty) {
+      if (type == TransactionType.cashIn) {
+        notice(
+          'Add an account and record a loan before recording a repayment.',
+        );
+        return;
+      }
+      await addReceivablePerson();
+      if (!mounted || ledger!.receivablePeople.isEmpty) return;
+    }
     final before = ledger!, expected = raw;
     final result = await entry<Object>(
       EntryForm(
         currency: before.currency,
         expense: existing,
         initialCategory: category,
+        quick: quick,
+        type: type,
+        lockCategory: category != null || isReceivable,
         categories: before.categories,
+        chooseCustomCategory: chooseCustomCategory,
+        moneyTypes: before.moneyTypes,
+        receivablePeople: before.receivablePeople,
+        receivableLoans: isReceivable && type == TransactionType.cashIn
+            ? before.loansFor
+            : null,
+        validateTransaction: isReceivable
+            ? (transaction) => withTransaction(before, transaction)
+            : null,
         counted: before.funds != null,
       ),
     );
     if (!mounted) return;
-    if (result is Expense) {
-      await commit(before.withExpense(result), expected);
-    }
-    if (result == 'delete' && existing != null) {
-      await commit(before.without(existing.id), expected);
+    try {
+      if (result is Expense || result is IncomeCredit) {
+        await commit(withTransaction(before, result!), expected);
+      }
+      if (result == 'delete' && existing != null) {
+        await commit(before.without(existing.id), expected);
+      }
+    } on FormatException catch (error) {
+      notice(error.message);
     }
   }
 
+  Ledger withTransaction(Ledger before, Object transaction) =>
+      switch (transaction) {
+        Expense() => withNewCategory(
+          before,
+          transaction.category,
+        ).withExpense(transaction),
+        IncomeCredit() => withNewCategory(
+          before,
+          transaction.category,
+        ).addCredit(transaction),
+        _ => throw const FormatException('Invalid transaction.'),
+      };
+
+  Ledger withNewCategory(Ledger before, Category? category) =>
+      category == null ||
+          category == Category.receivables ||
+          before.categories.contains(category)
+      ? before
+      : before.withCustomCategory(category);
+
   Future<void> funds() async {
     final before = ledger!, expected = raw, opening = before.funds == null;
-    final amount = await entry<int>(
+    final addition = await entry<MoneyAddition>(
       EntryForm(
         currency: before.currency,
         counted: false,
         fundsTitle: opening ? 'Set starting balance' : 'Add money',
+        moneyTypes: before.moneyTypes,
         allowZero: opening,
       ),
       centered: true,
     );
-    if (amount != null && mounted) {
+    if (addition != null && mounted) {
       try {
-        await commit(before.addFunds(amount), expected);
+        await commit(
+          before.addFunds(addition.amount, moneyType: addition.moneyType),
+          expected,
+        );
       } on FormatException {
         notice('This amount would exceed the balance limit.');
       }
     }
   }
 
-  Future<void> editCredit(IncomeCredit credit) async {
+  Future<void> editCredit(IncomeCredit credit, Category? filter) async {
     final before = ledger!, expected = raw;
     final result = await entry<Object>(
       EntryForm(
         currency: before.currency,
         counted: false,
         credit: credit,
-        allowZero: before.additions.contains(credit),
+        categories: before.categories,
+        chooseCustomCategory: chooseCustomCategory,
+        lockCategory: filter != null || credit.personId != null,
+        receivablePeople: before.receivablePeople,
+        receivableLoans: credit.personId == null
+            ? null
+            : (person) => before.loansFor(person, excludingPayment: credit),
+        validateTransaction: credit.personId == null
+            ? null
+            : (transaction) =>
+                  before.changeCredit(credit, transaction as IncomeCredit),
+        moneyTypes: before.additions.contains(credit)
+            ? before.moneyTypes
+            : null,
+        allowZero: before.additions.contains(credit) && credit.personId == null,
       ),
     );
     if (!mounted || result == null) return;
     try {
+      final replacement = result is IncomeCredit ? result : null;
       await commit(
-        before.changeCredit(credit, result is IncomeCredit ? result : null),
+        withNewCategory(
+          before,
+          replacement?.category,
+        ).changeCredit(credit, replacement),
         expected,
       );
     } on FormatException catch (error) {
@@ -333,13 +433,14 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> customCategory() async {
-    final selected = await showDialog<Category>(
+  Future<void> addReceivablePerson() async {
+    final appearance = await showDialog<Category>(
       context: context,
       builder: (_) => CategoryForm(
+        forPerson: true,
         validate: (name) {
           try {
-            ledger!.withCustomCategory(Category.custom(name));
+            Category.custom(name);
             return null;
           } on FormatException catch (error) {
             return error.message;
@@ -347,16 +448,141 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
         },
       ),
     );
+    if (appearance == null || !mounted) return;
+    final before = ledger!;
+    await commit(
+      before.withReceivablePerson(ReceivablePerson(newId(), appearance)),
+      raw,
+    );
+  }
+
+  void openReceivablePerson(ReceivablePerson person) {
+    unawaited(sheet<void>(ReceivableDetails(ledger: ledger!, person: person)));
+  }
+
+  Future<Category?> chooseCustomCategory() => showDialog<Category>(
+    context: context,
+    builder: (_) => CategoryForm(
+      validate: (name) {
+        try {
+          ledger!.withCustomCategory(Category.custom(name));
+          return null;
+        } on FormatException catch (error) {
+          return error.message;
+        }
+      },
+    ),
+  );
+
+  Future<void> customCategory() async {
+    final selected = await chooseCustomCategory();
     if (selected == null || !mounted) return;
     final before = ledger!, expected = raw;
     try {
       await commit(before.withCustomCategory(selected), expected);
       if (mounted && ledger!.categories.contains(selected)) {
-        await expense(category: selected);
+        await expense(category: selected, quick: true);
       }
     } on FormatException catch (error) {
       notice(error.message);
     }
+  }
+
+  Future<void> moneyBreakdown() async {
+    final current = ledger!;
+    final totals = current.addedMoneyByType;
+    await sheet<void>(
+      SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 16, 22, 22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Money breakdown',
+                      style: lettering(23, weight: FontWeight.bold),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              const Text('Total money added by type'),
+              const SizedBox(height: 8),
+              if (totals.isEmpty) const Text('No money added yet.'),
+              for (final total in totals.entries)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(total.key),
+                  trailing: Text(current.currency.format(total.value)),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> readOnlyHistory() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: const Text('History')),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(17),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 984),
+                child: LedgerPage(
+                  ledger: ledger!,
+                  openPerson: openReceivablePerson,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Future<void> chooseDeviceViewport(_MoneyAppState app) async {
+    final selected = await sheet<DeviceViewport>(
+      SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Device preview',
+                style: lettering(23, weight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              const Text('Portrait layouts in logical pixels'),
+              for (final viewport in DeviceViewport.values)
+                ListTile(
+                  title: Text(viewport.label),
+                  subtitle: viewport.dimensions == null
+                      ? null
+                      : Text(viewport.dimensions!),
+                  selected: viewport == app.viewport,
+                  trailing: viewport == app.viewport
+                      ? const Icon(Icons.check)
+                      : null,
+                  onTap: () => Navigator.pop(context, viewport),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (selected != null && app.mounted) app.selectViewport(selected);
   }
 
   Future<void> plan({required bool isIncome, PaymentSchedule? existing}) async {
@@ -452,12 +678,23 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
                 trailing: Text(ledger!.currency.code),
                 onTap: () => Navigator.pop(context, 'currency'),
               ),
+              if (devicePreviewEnabled && app != null)
+                ListTile(
+                  leading: const Icon(Icons.aspect_ratio),
+                  title: const Text('Device preview'),
+                  subtitle: Text(app.viewport.label),
+                  onTap: () => Navigator.pop(context, 'preview'),
+                ),
             ],
           ),
         ),
       ),
     );
     if (!mounted || action == null) return;
+    if (action == 'preview' && devicePreviewEnabled && app != null) {
+      await chooseDeviceViewport(app);
+      return;
+    }
     if (action == 'funds') {
       await funds();
       return;
@@ -558,22 +795,26 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     } else {
       final current = data!;
       page = switch (tab) {
-        0 => TodayPage(
+        TrackerTab.today => TodayPage(
           ledger: current,
           day: today,
           funds: funds,
-          add: (c) => expense(category: c),
+          moneyBreakdown: moneyBreakdown,
+          add: (c) => expense(category: c, quick: true),
           custom: customCategory,
           edit: (e) => expense(existing: e),
-          history: () => setState(() => tab = 1),
+          history: () => selectTab(TrackerTab.ledger),
         ),
-        1 => HistoryPage(
+        TrackerTab.ledger => LedgerPage(
           ledger: current,
-          edit: (e) => expense(existing: e),
+          onFilterChanged: (category) => ledgerCategory = category,
+          edit: (e, category) => expense(existing: e, category: category),
           editCredit: editCredit,
+          addPerson: available ? addReceivablePerson : null,
+          openPerson: openReceivablePerson,
         ),
-        2 => InsightsPage(ledger: current, day: today),
-        _ => PlansPage(
+        TrackerTab.insights => InsightsPage(ledger: current, day: today),
+        TrackerTab.plans => PlansPage(
           ledger: current,
           setBalance: funds,
           addIncome: () => plan(isIncome: true),
@@ -581,15 +822,41 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
           edit: (schedule) =>
               plan(isIncome: schedule.isIncome, existing: schedule),
         ),
+        TrackerTab.me => Panel(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.tune_rounded),
+                title: const Text('Settings'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: available ? settings : null,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.history_rounded),
+                title: const Text('History'),
+                subtitle: const Text('View past transactions'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: available ? readOnlyHistory : null,
+              ),
+            ],
+          ),
+        ),
       };
     }
     return withStartupTransition(
       TrackerShell(
         tab: tab,
+        title: tab == TrackerTab.today && data != null
+            ? data.currency.greeting(now)
+            : tab.label,
         day: today,
-        select: (i) => setState(() => tab = i),
-        add: available && tab != 3 ? () => expense() : null,
-        settings: available ? settings : null,
+        select: selectTab,
+        onTransaction: tab == TrackerTab.ledger && data != null && !loadError
+            ? (type) {
+                if (available) expense(type: type, category: ledgerCategory);
+              }
+            : null,
         child: AbsorbPointer(absorbing: saving, child: page),
       ),
     );
