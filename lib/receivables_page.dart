@@ -4,8 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'design.dart';
 import 'ledger.dart';
 
-class ReceivablesPanel extends StatelessWidget {
-  const ReceivablesPanel({
+class ReceivablesList extends StatelessWidget {
+  const ReceivablesList({
     super.key,
     required this.ledger,
     required this.openPerson,
@@ -15,24 +15,21 @@ class ReceivablesPanel extends StatelessWidget {
   final ValueChanged<ReceivablePerson> openPerson;
 
   @override
-  Widget build(BuildContext context) => Panel(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (ledger.receivablePeople.isEmpty)
-          const Text('No accounts added yet.'),
-        for (final person in ledger.receivablePeople)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(person.name),
-            subtitle: Text(
-              'Remaining balance ${ledger.currency.format(remainingFor(person))}',
-            ),
-            trailing: CategoryIcon(person.appearance),
-            onTap: () => openPerson(person),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      if (ledger.receivablePeople.isEmpty) const Text('No accounts added yet.'),
+      for (final person in ledger.receivablePeople)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(person.name),
+          subtitle: Text(
+            'Remaining balance ${ledger.currency.format(remainingFor(person))}',
           ),
-      ],
-    ),
+          trailing: CategoryIcon(person.appearance),
+          onTap: () => openPerson(person),
+        ),
+    ],
   );
 
   int remainingFor(ReceivablePerson person) =>

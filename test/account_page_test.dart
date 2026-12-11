@@ -46,14 +46,28 @@ void main() {
     await tester.enterText(field('Email'), 'a@@example.test');
     final password = field('Password');
     final confirm = field('Confirm password');
-    for (final (value, tier) in [
-      ('short', 'Weak'),
-      ('cobalt-wave', 'Moderate'),
-      ('orchard river violet comet', 'Strong'),
+    final meter = find.byType(LinearProgressIndicator);
+    expect(meter, findsNothing);
+    for (final (value, tier, level, color) in [
+      ('short', 'Weak', 1, const Color(0xffd7565c)),
+      ('cobalt-wave', 'Moderate', 2, const Color(0xffbb8800)),
+      ('orchard river violet comet', 'Strong', 3, const Color(0xff348449)),
     ]) {
       await tester.enterText(password, value);
       await tester.pump();
       expect(find.text('Password strength: $tier'), findsOneWidget);
+      expect(meter, findsNWidgets(3));
+      expect(
+        tester.getTopLeft(meter.first).dy - tester.getBottomLeft(password).dy,
+        8,
+      );
+      expect(
+        tester
+            .widgetList<LinearProgressIndicator>(meter)
+            .map((bar) => bar.value),
+        [for (var segment = 0; segment < 3; segment++) segment < level ? 1 : 0],
+      );
+      expect(tester.widget<LinearProgressIndicator>(meter.first).color, color);
     }
     await tester.enterText(confirm, 'orchard river violet comet');
     await tap(tester, find.widgetWithText(FilledButton, 'Create account'));

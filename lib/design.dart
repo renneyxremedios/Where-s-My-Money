@@ -98,6 +98,64 @@ TextStyle lettering(
   height: 1.18,
 );
 
+class TrackerPageHeader extends StatelessWidget {
+  const TrackerPageHeader({
+    super.key,
+    required this.title,
+    this.leading,
+    this.onAppearanceChanged,
+  });
+
+  static const contentWidth = 984.0;
+  static const _backButtonWidth = 44.0;
+  static const _backButtonGap = 8.0;
+  static double contentInset(double width, bool wide) =>
+      ((width - contentWidth) / 2).clamp(wide ? 28.0 : 17.0, double.infinity);
+
+  final String title;
+  final Widget? leading;
+  final ValueChanged<bool>? onAppearanceChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 780;
+    return LayoutBuilder(
+      builder: (context, bounds) => Padding(
+        padding: EdgeInsetsDirectional.only(
+          start:
+              (contentInset(bounds.maxWidth, wide) -
+                      _backButtonWidth -
+                      _backButtonGap)
+                  .clamp(0.0, double.infinity),
+          top: wide ? 33 : 20,
+          end: 14,
+        ),
+        child: Row(
+          children: [
+            SizedBox(width: _backButtonWidth, child: leading),
+            const SizedBox(width: _backButtonGap),
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: lettering(
+                    wide ? 34 : 30,
+                    weight: FontWeight.w700,
+                    spacing: -1.2,
+                  ),
+                ),
+              ),
+            ),
+            if (onAppearanceChanged case final change?)
+              AppearanceButton(onChanged: change),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class AppearanceButton extends StatelessWidget {
   const AppearanceButton({super.key, required this.onChanged});
 
@@ -358,21 +416,230 @@ class CategoryIcon extends StatelessWidget {
 }
 
 class Panel extends StatelessWidget {
-  const Panel({super.key, required this.child, this.padding = 20});
+  const Panel({
+    super.key,
+    required this.child,
+    this.padding = 20,
+    this.openTop = false,
+  });
   final Widget child;
   final double padding;
+  final bool openTop;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final outline = BorderSide(color: colors.outlineVariant);
+    const corner = Radius.circular(21);
     return Container(
       width: double.infinity,
       padding: EdgeInsets.all(padding),
       decoration: BoxDecoration(
         color: colors.surface,
-        borderRadius: BorderRadius.circular(21),
-        border: Border.all(color: colors.outlineVariant),
+        borderRadius: openTop
+            ? const BorderRadius.vertical(bottom: corner)
+            : const BorderRadius.all(corner),
+        border: Border(
+          top: openTop ? BorderSide.none : outline,
+          bottom: outline,
+          left: outline,
+          right: outline,
+        ),
       ),
       child: Material(type: MaterialType.transparency, child: child),
+    );
+  }
+}
+
+const _tabTopCorners = BorderRadius.vertical(top: Radius.circular(8));
+
+class TabbedPanel extends StatelessWidget {
+  const TabbedPanel({super.key, required this.header, required this.child});
+
+  final Widget header, child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Stack(
+        alignment: AlignmentDirectional.bottomStart,
+        clipBehavior: Clip.none,
+        children: [
+          // Overlap the matching surfaces where a scaled preview can put the
+          // join between physical pixels.
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: -1,
+            height: 2,
+            child: ColoredBox(color: Theme.of(context).colorScheme.surface),
+          ),
+          header,
+        ],
+      ),
+      Panel(padding: 16, openTop: true, child: child),
+    ],
+  );
+}
+
+class SlidingTabs extends StatelessWidget {
+  const SlidingTabs({
+    super.key,
+    required this.widths,
+    required this.active,
+    required this.children,
+  });
+
+  final List<double> widths;
+  final int active;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final inactiveTabTheme = theme.copyWith(hoverColor: Colors.transparent);
+    final outline = BorderSide(color: colors.outlineVariant);
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 230);
+    const curve = Curves.easeOutCubic;
+    final totalWidth = widths.fold(0.0, (sum, width) => sum + width);
+    final widestTab = widths.reduce(math.max);
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final equalWidth = bounds.maxWidth / widths.length;
+        final extraWidth = math.max(0.0, bounds.maxWidth - totalWidth);
+        final cells = [
+          for (final width in widths)
+            equalWidth >= widestTab
+                ? equalWidth
+                : width + extraWidth / widths.length,
+        ];
+        final start = cells.take(active).fold(0.0, (sum, width) => sum + width);
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Stack(
+            alignment: AlignmentDirectional.centerStart,
+            children: [
+              if (!dark)
+                Positioned.fill(
+                  bottom: outline.width,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: colors.surfaceContainerLow,
+                      borderRadius: _tabTopCorners,
+                    ),
+                  ),
+                ),
+              AnimatedPositionedDirectional(
+                start: 0,
+                width: start,
+                bottom: 0,
+                height: outline.width,
+                duration: duration,
+                curve: curve,
+                child: ColoredBox(color: outline.color),
+              ),
+              AnimatedPositionedDirectional(
+                start: start + cells[active],
+                end: 0,
+                bottom: 0,
+                height: outline.width,
+                duration: duration,
+                curve: curve,
+                child: ColoredBox(color: outline.color),
+              ),
+              AnimatedPositionedDirectional(
+                start: start,
+                width: cells[active],
+                top: 0,
+                bottom: 0,
+                duration: duration,
+                curve: curve,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.surface,
+                    borderRadius: _tabTopCorners,
+                    border: Border(top: outline, left: outline, right: outline),
+                  ),
+                ),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final (index, tab) in children.indexed)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minWidth: cells[index],
+                        maxWidth: cells[index],
+                        minHeight: 40,
+                      ),
+                      child: Semantics(
+                        selected: active == index,
+                        child: dark
+                            ? Theme(
+                                data: active == index
+                                    ? theme
+                                    : inactiveTabTheme,
+                                child: tab,
+                              )
+                            : tab,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class SlidingTabButton extends StatelessWidget {
+  const SlidingTabButton({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onPressed,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final foreground = selected ? colors.onSurface : colors.onSurfaceVariant;
+    final inactiveDarkTab = !selected && colors.brightness == Brightness.dark;
+    return SpringPress(
+      child: TextButton(
+        onPressed: onPressed,
+        style:
+            TextButton.styleFrom(
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              shape: const RoundedRectangleBorder(borderRadius: _tabTopCorners),
+              foregroundColor: foreground,
+              textStyle: lettering(
+                13,
+                weight: selected ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ).copyWith(
+              overlayColor: inactiveDarkTab
+                  ? WidgetStateProperty<Color?>.fromMap({
+                      WidgetState.pressed | WidgetState.focused: foreground
+                          .withValues(alpha: .1),
+                      WidgetState.hovered: Colors.transparent,
+                    })
+                  : null,
+            ),
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
     );
   }
 }

@@ -7,7 +7,9 @@ import 'design.dart';
 import 'forms.dart';
 import 'ledger.dart';
 
-class PlansPage extends StatelessWidget {
+enum _PlanTab { income, expenses, loans }
+
+class PlansPage extends StatefulWidget {
   const PlansPage({
     super.key,
     required this.ledger,
@@ -28,86 +30,98 @@ class PlansPage extends StatelessWidget {
   final ValueChanged<PaymentSchedule> edit;
 
   @override
+  State<PlansPage> createState() => _PlansPageState();
+}
+
+class _PlansPageState extends State<PlansPage> {
+  _PlanTab active = _PlanTab.income;
+
+  @override
   Widget build(BuildContext context) {
+    final ledger = widget.ledger;
     final schedules = [...ledger.schedules]
       ..sort((a, b) => a.nextDate.compareTo(b.nextDate));
     final recentIncome = [...ledger.income]
       ..sort((a, b) => b.day.compareTo(a.day));
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 14,
-      children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            FilledButton.icon(
-              onPressed: addIncome,
-              icon: const Icon(Icons.add),
-              label: const Text('Add income'),
+    final (addLabel, add) = switch (active) {
+      _PlanTab.income => ('Add income', widget.addIncome),
+      _PlanTab.expenses => ('Add recurring expense', widget.addExpense),
+      _PlanTab.loans => ('Add loan', widget.addLoan),
+    };
+    final tabScale = MediaQuery.textScalerOf(context).scale(13) / 13;
+    return TabbedPanel(
+      header: SlidingTabs(
+        widths: [82 * tabScale, 94 * tabScale, 72 * tabScale],
+        active: active.index,
+        children: [
+          for (final tab in _PlanTab.values)
+            SlidingTabButton(
+              label: switch (tab) {
+                _PlanTab.income => 'Income',
+                _PlanTab.expenses => 'Expenses',
+                _PlanTab.loans => 'Loans',
+              },
+              selected: tab == active,
+              onPressed: () => setState(() => active = tab),
             ),
-            OutlinedButton.icon(
-              onPressed: addExpense,
-              icon: const Icon(Icons.add),
-              label: const Text('Add recurring expense'),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (ledger.funds == null && active != _PlanTab.loans) ...[
+            const Text('Set a starting balance to apply scheduled entries.'),
+            TextButton(
+              onPressed: widget.setBalance,
+              child: const Text('Set starting balance'),
             ),
-            OutlinedButton.icon(
-              onPressed: addLoan,
-              icon: const Icon(Icons.add),
-              label: const Text('Add loan'),
-            ),
+            const Divider(height: 20),
           ],
-        ),
-        if (ledger.funds == null)
-          Panel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Set a starting balance to apply scheduled entries.',
-                ),
-                TextButton(
-                  onPressed: setBalance,
-                  child: const Text('Set starting balance'),
-                ),
-              ],
+          switch (active) {
+            _PlanTab.income => _plans(
+              context,
+              'Scheduled income',
+              'No income scheduled.',
+              schedules.where((schedule) => schedule.isIncome),
+            ),
+            _PlanTab.expenses => _plans(
+              context,
+              'Recurring expenses',
+              'No recurring expenses yet.',
+              schedules.where((schedule) => !schedule.isIncome),
+            ),
+            _PlanTab.loans => BorrowedLoansList(
+              ledger: ledger,
+              today: widget.today,
+              edit: widget.editLoan,
+            ),
+          },
+          const SizedBox(height: 14),
+          SpringPress(
+            child: FilledButton.icon(
+              onPressed: add,
+              icon: const Icon(Icons.add, size: 18),
+              label: Text(addLabel),
             ),
           ),
-        _plans(
-          context,
-          'Scheduled income',
-          'No income scheduled.',
-          schedules.where((schedule) => schedule.isIncome),
-        ),
-        _plans(
-          context,
-          'Recurring expenses',
-          'No recurring expenses yet.',
-          schedules.where((schedule) => !schedule.isIncome),
-        ),
-        BorrowedLoansPanel(ledger: ledger, today: today, edit: editLoan),
-        if (recentIncome.isNotEmpty)
-          Panel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Recent income',
-                  style: lettering(17, weight: FontWeight.bold),
-                ),
-                for (final credit in recentIncome.take(10))
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(credit.title),
-                    subtitle: Text(
-                      DateFormat.yMMMd().format(DateTime.parse(credit.day)),
-                    ),
-                    trailing: Text(ledger.currency.format(credit.amount)),
-                  ),
-              ],
+          if (active == _PlanTab.income && recentIncome.isNotEmpty) ...[
+            const Divider(height: 28),
+            Text(
+              'Recent income',
+              style: lettering(17, weight: FontWeight.bold),
             ),
-          ),
-      ],
+            for (final credit in recentIncome.take(10))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(credit.title),
+                subtitle: Text(
+                  DateFormat.yMMMd().format(DateTime.parse(credit.day)),
+                ),
+                trailing: Text(ledger.currency.format(credit.amount)),
+              ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -116,37 +130,35 @@ class PlansPage extends StatelessWidget {
     String heading,
     String empty,
     Iterable<PaymentSchedule> schedules,
-  ) => Panel(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(heading, style: lettering(17, weight: FontWeight.bold)),
-        if (schedules.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              empty,
-              style: lettering(
-                13,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+  ) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(heading, style: lettering(17, weight: FontWeight.bold)),
+      if (schedules.isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            empty,
+            style: lettering(
+              13,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
-        for (final schedule in schedules)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(schedule.title),
-            subtitle: Text(
-              '${schedule.frequency.label} · Next ${DateFormat.yMMMd().format(schedule.nextDate)}',
-            ),
-            trailing: Text(
-              ledger.currency.format(schedule.amount),
-              style: lettering(14, weight: FontWeight.bold),
-            ),
-            onTap: () => edit(schedule),
+        ),
+      for (final schedule in schedules)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(schedule.title),
+          subtitle: Text(
+            '${schedule.frequency.label} · Next ${DateFormat.yMMMd().format(schedule.nextDate)}',
           ),
-      ],
-    ),
+          trailing: Text(
+            widget.ledger.currency.format(schedule.amount),
+            style: lettering(14, weight: FontWeight.bold),
+          ),
+          onTap: () => widget.edit(schedule),
+        ),
+    ],
   );
 }
 

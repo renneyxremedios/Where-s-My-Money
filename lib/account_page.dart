@@ -262,26 +262,54 @@ class _AccountPageState extends State<AccountPage> {
             r'^(.+)\1{2,}$|^(password|qwerty|letmein|123456|admin)[0-9!@#$%^&*]*$',
             caseSensitive: false,
           ).hasMatch(text);
+      final colors = Theme.of(context).colorScheme;
+      final dark = colors.brightness == Brightness.dark;
       final (label, color, level) = switch ((length, predictable)) {
-        (_, true) ||
-        (< 8, _) => ('Weak', Theme.of(context).colorScheme.error, 1),
-        (< 15, _) => ('Moderate', Theme.of(context).colorScheme.tertiary, 2),
-        _ => ('Strong', Theme.of(context).colorScheme.primary, 3),
+        (_, true) || (< 8, _) => (
+          'Weak',
+          dark ? const Color(0xffff8a85) : const Color(0xffd7565c),
+          1,
+        ),
+        (< 15, _) => (
+          'Moderate',
+          dark ? const Color(0xffffd65b) : const Color(0xffbb8800),
+          2,
+        ),
+        _ => (
+          'Strong',
+          dark ? const Color(0xff81d995) : const Color(0xff348449),
+          3,
+        ),
       };
-      return Semantics(
-        liveRegion: true,
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 4,
           children: [
-            LinearProgressIndicator(
-              value: level / 3,
-              color: color,
-              borderRadius: BorderRadius.circular(3),
+            ExcludeSemantics(
+              child: Row(
+                spacing: 5,
+                children: [
+                  for (var segment = 0; segment < 3; segment++)
+                    Expanded(
+                      child: LinearProgressIndicator(
+                        value: segment < level ? 1 : 0,
+                        color: color,
+                        backgroundColor: colors.outlineVariant,
+                        minHeight: 4,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                ],
+              ),
             ),
-            Text(
-              'Password strength: $label',
-              style: lettering(13, color: color),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                'Password strength: $label',
+                style: lettering(13, color: colors.onSurfaceVariant),
+              ),
             ),
           ],
         ),
@@ -366,248 +394,278 @@ class _AccountPageState extends State<AccountPage> {
     return PopScope(
       canPop: !busy,
       child: Scaffold(
-        appBar: onGuest == null
-            ? AppBar(
-                title: Text(title),
-                actions: [
-                  if (changeAppearance != null)
-                    AppearanceButton(onChanged: changeAppearance),
-                  const SizedBox(width: 12),
-                ],
-              )
-            : null,
         body: SafeArea(
-          child: Stack(
-            fit: StackFit.expand,
+          child: Column(
             children: [
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 24,
-                    ),
-                    child: Panel(
-                      child: AutofillGroup(
-                        child: Form(
-                          key: form,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            spacing: 12,
-                            children: [
-                              if (onGuest != null) ...[
-                                const Center(child: BrandIcon(size: 64)),
-                                Text(
-                                  brandName,
-                                  style: lettering(26, weight: FontWeight.bold),
-                                  textAlign: TextAlign.center,
-                                ),
-                              ],
-                              SpringPress(
-                                enabled: !busy,
-                                child: TextButton(
-                                  onPressed: busy
-                                      ? null
-                                      : () => openPrivacyPolicy(context),
-                                  child: const Text('Privacy policy'),
-                                ),
-                              ),
-                              if (widget.api != null) ...[
-                                if (onGuest != null &&
-                                    (step == _AccountStep.forgot ||
-                                        enteringResetCode ||
-                                        settingPassword))
-                                  Text(
-                                    title,
-                                    style: lettering(
-                                      20,
-                                      weight: FontWeight.bold,
-                                    ),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                if (step == _AccountStep.signUp)
-                                  TextFormField(
-                                    controller: name,
-                                    enabled: !busy,
-                                    autofillHints: const [AutofillHints.name],
-                                    textInputAction: TextInputAction.next,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Name',
-                                    ),
-                                    validator: (value) => value!.trim().isEmpty
-                                        ? 'Enter your name.'
-                                        : null,
-                                  ),
-                                if (!enteringResetCode && !settingPassword)
-                                  TextFormField(
-                                    controller: email,
-                                    enabled: !busy && !hasCode,
-                                    keyboardType: TextInputType.emailAddress,
-                                    autofillHints: const [AutofillHints.email],
-                                    textInputAction: TextInputAction.next,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Email',
-                                    ),
-                                    validator: (value) =>
-                                        _validAccountEmail(value?.trim() ?? '')
-                                        ? null
-                                        : 'Enter a valid email.',
-                                  ),
-                                if (enteringResetCode)
-                                  Text(
-                                    'Sent a reset code to ${email.text.trim()}.',
-                                    textAlign: TextAlign.center,
-                                  ),
-                                if (hasCode)
-                                  TextFormField(
-                                    controller: code,
-                                    enabled: !busy,
-                                    keyboardType: TextInputType.number,
-                                    autofillHints: const [
-                                      AutofillHints.oneTimeCode,
-                                    ],
-                                    decoration: const InputDecoration(
-                                      labelText: 'Email code',
-                                    ),
-                                    validator: (value) => value!.trim().isEmpty
-                                        ? 'Enter the email code.'
-                                        : null,
-                                    textInputAction: TextInputAction.done,
-                                    onFieldSubmitted: (_) => submit(),
-                                  ),
-                                if (hasPassword)
-                                  Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      passwordField(),
-                                      if (needsConfirmation) passwordStrength(),
-                                    ],
-                                  ),
-                                if (needsConfirmation)
-                                  passwordField(confirm: true),
-                                if (feedback case final message?)
-                                  Semantics(
-                                    liveRegion: true,
-                                    child: Text(message),
-                                  ),
-                                if (errorText case final message?)
-                                  Semantics(
-                                    liveRegion: true,
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: colors.errorContainer,
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(10),
-                                        child: Text(
-                                          message,
-                                          style: TextStyle(
-                                            color: colors.onErrorContainer,
-                                          ),
+              if (onGuest == null)
+                TrackerPageHeader(
+                  title: title,
+                  leading: const BackButton(),
+                  onAppearanceChanged: changeAppearance,
+                ),
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 440),
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 24,
+                          ),
+                          child: Panel(
+                            child: AutofillGroup(
+                              child: Form(
+                                key: form,
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: 12,
+                                  children: [
+                                    if (onGuest != null) ...[
+                                      const Center(child: BrandIcon(size: 64)),
+                                      Text(
+                                        brandName,
+                                        style: lettering(
+                                          26,
+                                          weight: FontWeight.bold,
                                         ),
+                                        textAlign: TextAlign.center,
                                       ),
-                                    ),
-                                  ),
-                                SpringPress(
-                                  enabled: !busy,
-                                  child: FilledButton(
-                                    onPressed: busy ? null : submit,
-                                    child: Text(busy ? 'Please wait…' : action),
-                                  ),
-                                ),
-                                if (signingIn) ...[
-                                  SpringPress(
-                                    enabled: !busy,
-                                    child: TextButton(
-                                      onPressed: busy
-                                          ? null
-                                          : () =>
-                                                changeStep(_AccountStep.signUp),
-                                      child: const Text('Create account'),
-                                    ),
-                                  ),
-                                  SpringPress(
-                                    enabled: !busy,
-                                    child: TextButton(
-                                      onPressed: busy
-                                          ? null
-                                          : () =>
-                                                changeStep(_AccountStep.forgot),
-                                      child: const Text('Forgot password?'),
-                                    ),
-                                  ),
-                                ] else ...[
-                                  if (step == _AccountStep.verify ||
-                                      enteringResetCode)
-                                    SpringPress(
-                                      enabled: !busy,
-                                      child: TextButton(
-                                        onPressed: busy || seconds > 0
-                                            ? null
-                                            : resendCode,
-                                        child: Text(
-                                          seconds > 0
-                                              ? 'Resend code in $countdown'
-                                              : 'Resend code',
-                                        ),
-                                      ),
-                                    ),
-                                  if (enteringResetCode)
+                                    ],
                                     SpringPress(
                                       enabled: !busy,
                                       child: TextButton(
                                         onPressed: busy
                                             ? null
-                                            : () => changeStep(
-                                                _AccountStep.forgot,
-                                              ),
-                                        child: const Text('Change email'),
+                                            : () => openPrivacyPolicy(context),
+                                        child: const Text('Privacy policy'),
                                       ),
                                     ),
-                                  SpringPress(
-                                    enabled: !busy,
-                                    child: TextButton(
-                                      onPressed: busy
-                                          ? null
-                                          : () =>
-                                                changeStep(_AccountStep.signIn),
-                                      child: const Text('Back to sign in'),
-                                    ),
-                                  ),
-                                ],
-                              ] else
-                                const Text(
-                                  'Account sign-in is unavailable in this build.',
-                                  textAlign: TextAlign.center,
+                                    if (widget.api != null) ...[
+                                      if (onGuest != null &&
+                                          (step == _AccountStep.forgot ||
+                                              enteringResetCode ||
+                                              settingPassword))
+                                        Text(
+                                          title,
+                                          style: lettering(
+                                            20,
+                                            weight: FontWeight.bold,
+                                          ),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      if (step == _AccountStep.signUp)
+                                        TextFormField(
+                                          controller: name,
+                                          enabled: !busy,
+                                          autofillHints: const [
+                                            AutofillHints.name,
+                                          ],
+                                          textInputAction: TextInputAction.next,
+                                          decoration: const InputDecoration(
+                                            labelText: 'Name',
+                                          ),
+                                          validator: (value) =>
+                                              value!.trim().isEmpty
+                                              ? 'Enter your name.'
+                                              : null,
+                                        ),
+                                      if (!enteringResetCode &&
+                                          !settingPassword)
+                                        TextFormField(
+                                          controller: email,
+                                          enabled: !busy && !hasCode,
+                                          keyboardType:
+                                              TextInputType.emailAddress,
+                                          autofillHints: const [
+                                            AutofillHints.email,
+                                          ],
+                                          textInputAction: TextInputAction.next,
+                                          decoration: const InputDecoration(
+                                            labelText: 'Email',
+                                          ),
+                                          validator: (value) =>
+                                              _validAccountEmail(
+                                                value?.trim() ?? '',
+                                              )
+                                              ? null
+                                              : 'Enter a valid email.',
+                                        ),
+                                      if (enteringResetCode)
+                                        Text(
+                                          'Sent a reset code to ${email.text.trim()}.',
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      if (hasCode)
+                                        TextFormField(
+                                          controller: code,
+                                          enabled: !busy,
+                                          keyboardType: TextInputType.number,
+                                          autofillHints: const [
+                                            AutofillHints.oneTimeCode,
+                                          ],
+                                          decoration: const InputDecoration(
+                                            labelText: 'Email code',
+                                          ),
+                                          validator: (value) =>
+                                              value!.trim().isEmpty
+                                              ? 'Enter the email code.'
+                                              : null,
+                                          textInputAction: TextInputAction.done,
+                                          onFieldSubmitted: (_) => submit(),
+                                        ),
+                                      if (hasPassword)
+                                        Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                            passwordField(),
+                                            if (needsConfirmation)
+                                              passwordStrength(),
+                                          ],
+                                        ),
+                                      if (needsConfirmation)
+                                        passwordField(confirm: true),
+                                      if (feedback case final message?)
+                                        Semantics(
+                                          liveRegion: true,
+                                          child: Text(message),
+                                        ),
+                                      if (errorText case final message?)
+                                        Semantics(
+                                          liveRegion: true,
+                                          child: DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              color: colors.errorContainer,
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                            ),
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(10),
+                                              child: Text(
+                                                message,
+                                                style: TextStyle(
+                                                  color:
+                                                      colors.onErrorContainer,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      SpringPress(
+                                        enabled: !busy,
+                                        child: FilledButton(
+                                          onPressed: busy ? null : submit,
+                                          child: Text(
+                                            busy ? 'Please wait…' : action,
+                                          ),
+                                        ),
+                                      ),
+                                      if (signingIn) ...[
+                                        SpringPress(
+                                          enabled: !busy,
+                                          child: TextButton(
+                                            onPressed: busy
+                                                ? null
+                                                : () => changeStep(
+                                                    _AccountStep.signUp,
+                                                  ),
+                                            child: const Text('Create account'),
+                                          ),
+                                        ),
+                                        SpringPress(
+                                          enabled: !busy,
+                                          child: TextButton(
+                                            onPressed: busy
+                                                ? null
+                                                : () => changeStep(
+                                                    _AccountStep.forgot,
+                                                  ),
+                                            child: const Text(
+                                              'Forgot password?',
+                                            ),
+                                          ),
+                                        ),
+                                      ] else ...[
+                                        if (step == _AccountStep.verify ||
+                                            enteringResetCode)
+                                          SpringPress(
+                                            enabled: !busy,
+                                            child: TextButton(
+                                              onPressed: busy || seconds > 0
+                                                  ? null
+                                                  : resendCode,
+                                              child: Text(
+                                                seconds > 0
+                                                    ? 'Resend code in $countdown'
+                                                    : 'Resend code',
+                                              ),
+                                            ),
+                                          ),
+                                        if (enteringResetCode)
+                                          SpringPress(
+                                            enabled: !busy,
+                                            child: TextButton(
+                                              onPressed: busy
+                                                  ? null
+                                                  : () => changeStep(
+                                                      _AccountStep.forgot,
+                                                    ),
+                                              child: const Text('Change email'),
+                                            ),
+                                          ),
+                                        SpringPress(
+                                          enabled: !busy,
+                                          child: TextButton(
+                                            onPressed: busy
+                                                ? null
+                                                : () => changeStep(
+                                                    _AccountStep.signIn,
+                                                  ),
+                                            child: const Text(
+                                              'Back to sign in',
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ] else
+                                      const Text(
+                                        'Account sign-in is unavailable in this build.',
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    if (onGuest != null) ...[
+                                      const Divider(),
+                                      SpringPress(
+                                        enabled: !busy,
+                                        child: OutlinedButton(
+                                          onPressed: busy ? null : onGuest,
+                                          child: const Text(
+                                            'Continue as guest',
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
-                              if (onGuest != null) ...[
-                                const Divider(),
-                                SpringPress(
-                                  enabled: !busy,
-                                  child: OutlinedButton(
-                                    onPressed: busy ? null : onGuest,
-                                    child: const Text('Continue as guest'),
-                                  ),
-                                ),
-                              ],
-                            ],
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
+                    if (onGuest != null && changeAppearance != null)
+                      PositionedDirectional(
+                        top: 10,
+                        end: 14,
+                        child: AppearanceButton(onChanged: changeAppearance),
+                      ),
+                  ],
                 ),
               ),
-              if (onGuest != null && changeAppearance != null)
-                PositionedDirectional(
-                  top: 10,
-                  end: 14,
-                  child: AppearanceButton(onChanged: changeAppearance),
-                ),
             ],
           ),
         ),

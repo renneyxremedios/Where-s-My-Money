@@ -155,25 +155,27 @@ class QuickAdd extends StatefulWidget {
 class _QuickAddState extends State<QuickAdd> {
   bool showCustomCategories = false;
 
+  Widget actionContents(Widget icon, String label) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Column(
+      children: [
+        icon,
+        const SizedBox(height: 7),
+        Text(
+          label,
+          style: lettering(12),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+        ),
+      ],
+    ),
+  );
+
   Widget categoryButton(Category category, VoidCallback onTap) => InkWell(
     onTap: onTap,
     borderRadius: BorderRadius.circular(12),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Column(
-        children: [
-          CategoryIcon(category, size: 45),
-          const SizedBox(height: 7),
-          Text(
-            category.label,
-            style: lettering(12),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
-    ),
+    child: actionContents(CategoryIcon(category, size: 45), category.label),
   );
 
   @override
@@ -189,47 +191,49 @@ class _QuickAddState extends State<QuickAdd> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Quick add',
-                        style: lettering(17, weight: FontWeight.bold),
-                      ),
-                    ),
-                    Tooltip(
-                      message: 'Add custom category',
-                      child: FilledButton(
-                        onPressed: widget.custom,
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(60, 36),
-                          padding: EdgeInsets.zero,
-                        ),
-                        child: const Icon(Icons.add, size: 20),
-                      ),
-                    ),
-                  ],
+                Text(
+                  'Quick add',
+                  style: lettering(17, weight: FontWeight.bold),
                 ),
                 const SizedBox(height: 10),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final category in Category.values)
-                      if (category != Category.other)
-                        Expanded(
-                          child: categoryButton(
-                            category,
-                            () => widget.add(category),
-                          ),
+                    for (final category in [Category.food, Category.transport])
+                      Expanded(
+                        child: categoryButton(
+                          category,
+                          () => widget.add(category),
                         ),
+                      ),
                     Expanded(
                       child: categoryButton(
                         Category.receivables,
                         widget.receivable,
+                      ),
+                    ),
+                    Expanded(
+                      child: Tooltip(
+                        message: 'Add custom category',
+                        child: SpringPress(
+                          child: InkWell(
+                            onTap: widget.custom,
+                            borderRadius: BorderRadius.circular(12),
+                            child: actionContents(
+                              CircleAvatar(
+                                radius: 22.5,
+                                backgroundColor: colors.primary,
+                                foregroundColor: colors.onPrimary,
+                                child: const Icon(Icons.add, size: 20),
+                              ),
+                              'Custom',
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -458,204 +462,148 @@ class _LedgerPageState extends State<LedgerPage> {
         for (final category in categories.skip(categoryCount))
           category: category.label,
       };
-      // Shared widths keep the indicator behind the active tab as it slides.
       final scale = actionTextScale.clamp(.85, 2.5);
       final compact = scaledWidth < 345;
       final widths = <double>[
-        (compact ? 34 : 43) * scale,
-        (compact ? 89 : 101) * scale,
+        (compact ? 32 : 43) * scale,
+        (compact ? 82 : 101) * scale,
         for (final category in visible.skip(2))
           (category!.label.length * 7.5 + 22).clamp(60.0, 115.0) * scale,
-        (compact ? 63 : 99) * scale,
+        (compact ? 58 : 99) * scale,
       ];
       final active = overflowSelected
           ? widths.length - 1
           : visible.indexOf(filter);
-      final start = widths
-          .take(active)
-          .fold(0.0, (total, width) => total + width);
-      final motion = MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 230);
       return Row(
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Flexible(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colors.surfaceContainerLow,
-                  border: Border.all(color: colors.outlineVariant),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(3),
-                  child: Stack(
-                    alignment: AlignmentDirectional.centerStart,
-                    children: [
-                      AnimatedPositionedDirectional(
-                        start: start + 2,
-                        width: widths[active] - 4,
-                        top: 2,
-                        bottom: 2,
-                        duration: motion,
-                        curve: Curves.easeOutCubic,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: colors.primaryContainer,
-                            borderRadius: BorderRadius.circular(7),
+          Expanded(
+            child: SlidingTabs(
+              widths: widths,
+              active: active,
+              children: [
+                for (final (index, category) in visible.indexed)
+                  SlidingTabButton(
+                    label: category?.label ?? 'All',
+                    selected: active == index,
+                    onPressed: () => setFilter(category),
+                  ),
+                SpringPress(
+                  child: PopupMenuButton<Object>(
+                    tooltip: 'More categories',
+                    position: PopupMenuPosition.under,
+                    offset: const Offset(0, 4),
+                    color: colors.surface,
+                    surfaceTintColor: Colors.transparent,
+                    elevation: 5,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(13),
+                      side: BorderSide(color: colors.outlineVariant),
+                    ),
+                    borderRadius: BorderRadius.circular(8),
+                    onSelected: (value) => value == _LedgerFilter.moneyIn
+                        ? setFilter(null, cashInOnly: true)
+                        : setFilter(value as Category),
+                    itemBuilder: (_) => [
+                      for (final option in overflowOptions.entries)
+                        PopupMenuItem(
+                          value: option.key,
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  option.value,
+                                  style: lettering(14, color: colors.onSurface),
+                                ),
+                              ),
+                              if (option.key == selectedOption) ...[
+                                const SizedBox(width: 8),
+                                Icon(
+                                  Icons.check,
+                                  size: 18,
+                                  color: colors.primary,
+                                ),
+                              ],
+                            ],
                           ),
                         ),
-                      ),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final (index, category) in visible.indexed)
-                            SizedBox(
-                              width: widths[index],
-                              child: Semantics(
-                                selected: active == index,
-                                child: SpringPress(
-                                  child: TextButton(
-                                    onPressed: () => setFilter(category),
-                                    style: TextButton.styleFrom(
-                                      minimumSize: const Size(0, 32),
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 4,
-                                      ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(7),
-                                      ),
-                                      foregroundColor: active == index
-                                          ? colors.primary
-                                          : colors.onSurfaceVariant,
-                                      textStyle: lettering(13),
-                                    ),
-                                    child: Text(
-                                      category?.label ?? 'All',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          SizedBox(
-                            width: widths.last,
-                            child: SpringPress(
-                              child: PopupMenuButton<Object>(
-                                tooltip: 'More categories',
-                                position: PopupMenuPosition.under,
-                                offset: const Offset(0, 4),
-                                color: colors.surface,
-                                surfaceTintColor: Colors.transparent,
-                                elevation: 5,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(13),
-                                  side: BorderSide(
-                                    color: colors.outlineVariant,
-                                  ),
-                                ),
-                                borderRadius: BorderRadius.circular(8),
-                                onSelected: (value) =>
-                                    value == _LedgerFilter.moneyIn
-                                    ? setFilter(null, cashInOnly: true)
-                                    : setFilter(value as Category),
-                                itemBuilder: (_) => [
-                                  for (final option in overflowOptions.entries)
-                                    PopupMenuItem(
-                                      value: option.key,
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              option.value,
-                                              style: lettering(
-                                                14,
-                                                color: colors.onSurface,
-                                              ),
-                                            ),
-                                          ),
-                                          if (option.key == selectedOption) ...[
-                                            const SizedBox(width: 8),
-                                            Icon(
-                                              Icons.check,
-                                              size: 18,
-                                              color: colors.primary,
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                ],
-                                child: Center(
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 9,
-                                      vertical: 8,
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        ConstrainedBox(
-                                          constraints: BoxConstraints(
-                                            maxWidth: widths.last - 38,
-                                          ),
-                                          child: Text(
-                                            overflowSelected
-                                                ? moneyOnly
-                                                      ? 'Money in'
-                                                      : filter!.label
-                                                : 'More',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: lettering(
-                                              13,
-                                              color: colors.onSurface,
-                                            ),
-                                          ),
-                                        ),
-                                        Icon(
-                                          Icons.keyboard_arrow_down_rounded,
-                                          color: colors.onSurfaceVariant,
-                                          size: 18,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
                     ],
+                    child: Center(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: compact ? 2 : 9,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                overflowSelected
+                                    ? moneyOnly
+                                          ? 'Money in'
+                                          : filter!.label
+                                    : 'More',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: lettering(
+                                  13,
+                                  weight: overflowSelected
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: overflowSelected
+                                      ? colors.onSurface
+                                      : colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              color: colors.onSurfaceVariant,
+                              size: compact ? 14 : 18,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
           if (add != null) ...[
-            const SizedBox(width: 8),
-            SpringPress(
-              child: FilledButton(
-                onPressed: add,
-                style: FilledButton.styleFrom(
-                  fixedSize: Size(actionWidth, 32 * actionTextScale),
-                  shape: showsReceivables
-                      ? null
-                      : RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  textStyle: lettering(13, weight: FontWeight.w400),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: colors.outlineVariant),
                 ),
-                child: Text(
-                  showsReceivables ? 'Add account' : 'Custom',
-                  textAlign: TextAlign.center,
+              ),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: 8),
+                child: SizedBox(
+                  height: (32 * actionTextScale + 8).clamp(
+                    40.0,
+                    double.infinity,
+                  ),
+                  child: Center(
+                    child: SpringPress(
+                      child: FilledButton(
+                        onPressed: add,
+                        style: FilledButton.styleFrom(
+                          fixedSize: Size(actionWidth, 32 * actionTextScale),
+                          shape: const RoundedRectangleBorder(
+                            borderRadius: BorderRadius.all(Radius.circular(6)),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          textStyle: lettering(13, weight: FontWeight.w400),
+                        ),
+                        child: Text(
+                          showsReceivables ? 'Add account' : 'Custom',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -669,13 +617,9 @@ class _LedgerPageState extends State<LedgerPage> {
   Widget build(BuildContext context) {
     final ledger = widget.ledger;
     if (filter == Category.receivables && widget.openPerson != null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          filterControls(ledger),
-          const SizedBox(height: 16),
-          ReceivablesPanel(ledger: ledger, openPerson: widget.openPerson!),
-        ],
+      return TabbedPanel(
+        header: filterControls(ledger),
+        child: ReceivablesList(ledger: ledger, openPerson: widget.openPerson!),
       );
     }
     final transactions =
@@ -717,147 +661,131 @@ class _LedgerPageState extends State<LedgerPage> {
         ifAbsent: () => transaction.credit?.amount ?? 0,
       );
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        filterControls(ledger),
-        const SizedBox(height: 16),
-        if (days.isEmpty)
-          Panel(
-            child: ExpenseRows(
+    return TabbedPanel(
+      header: filterControls(ledger),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (days.isEmpty)
+            ExpenseRows(
               currency: ledger.currency,
               entries: const [],
               empty: 'No matching transactions',
               hint: 'Saved expenses and added money appear here.',
             ),
-          ),
-        for (final day in days)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Panel(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    DateFormat.yMMMEd().format(DateTime.parse(day)),
-                    style: lettering(15, weight: FontWeight.bold),
+          for (final (index, day) in days.indexed) ...[
+            if (index > 0) const Divider(height: 32),
+            Text(
+              DateFormat.yMMMEd().format(DateTime.parse(day)),
+              style: lettering(15, weight: FontWeight.bold),
+            ),
+            const SizedBox(height: 6),
+            for (final transaction in transactions.where(
+              (t) => t.day == day,
+            )) ...[
+              if (transaction != transactions.firstWhere((t) => t.day == day))
+                const Divider(height: 1),
+              if (transaction.expense case final expense?)
+                ExpenseRows(
+                  currency: ledger.currency,
+                  entries: [expense],
+                  receivablePerson: ledger.personFor(expense.personId),
+                  edit: widget.edit == null
+                      ? null
+                      : (entry) => widget.edit!(entry, filter),
+                ),
+              if (transaction.credit case final credit?)
+                ListTile(
+                  onTap: widget.editCredit == null
+                      ? null
+                      : () => widget.editCredit!(credit, filter),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const CircleAvatar(
+                    backgroundColor: Color(0x1948A860),
+                    child: Icon(Icons.add_rounded, color: incomeColor),
                   ),
-                  const SizedBox(height: 6),
-                  for (final transaction in transactions.where(
-                    (t) => t.day == day,
-                  )) ...[
-                    if (transaction !=
-                        transactions.firstWhere((t) => t.day == day))
-                      const Divider(height: 1),
-                    if (transaction.expense case final expense?)
-                      ExpenseRows(
-                        currency: ledger.currency,
-                        entries: [expense],
-                        receivablePerson: ledger.personFor(expense.personId),
-                        edit: widget.edit == null
-                            ? null
-                            : (entry) => widget.edit!(entry, filter),
+                  title: Text(credit.title, style: lettering(15)),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        [
+                          if (credit.category case final category?)
+                            category.label,
+                          if (ledger.personFor(credit.personId)
+                              case final person?)
+                            person.name,
+                          if (ledger.additions.contains(credit))
+                            credit.moneyType ?? defaultMoneyType,
+                          credit.time ?? 'Time not recorded',
+                        ].join(' · '),
+                        style: lettering(
+                          12,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          weight: FontWeight.w400,
+                        ),
                       ),
-                    if (transaction.credit case final credit?)
-                      ListTile(
-                        onTap: widget.editCredit == null
-                            ? null
-                            : () => widget.editCredit!(credit, filter),
-                        contentPadding: EdgeInsets.zero,
-                        leading: const CircleAvatar(
-                          backgroundColor: Color(0x1948A860),
-                          child: Icon(Icons.add_rounded, color: incomeColor),
-                        ),
-                        title: Text(credit.title, style: lettering(15)),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              [
-                                if (credit.category case final category?)
-                                  category.label,
-                                if (ledger.personFor(credit.personId)
-                                    case final person?)
-                                  person.name,
-                                if (ledger.additions.contains(credit))
-                                  credit.moneyType ?? defaultMoneyType,
-                                credit.time ?? 'Time not recorded',
-                              ].join(' · '),
-                              style: lettering(
-                                12,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                                weight: FontWeight.w400,
-                              ),
-                            ),
-                            if (credit.location case final pin?)
-                              TextButton.icon(
-                                onPressed: () => openExpenseMap(context, pin),
-                                icon: const Icon(
-                                  Icons.location_on_outlined,
-                                  size: 16,
-                                ),
-                                label: Text(
-                                  pin.name.isEmpty ? 'View pin' : pin.name,
-                                ),
-                              ),
-                          ],
-                        ),
-                        trailing: Text(
-                          '+${ledger.currency.format(credit.amount)}',
-                          style: lettering(
-                            15,
-                            weight: FontWeight.bold,
-                            color: incomeColor,
+                      if (credit.location case final pin?)
+                        TextButton.icon(
+                          onPressed: () => openExpenseMap(context, pin),
+                          icon: const Icon(
+                            Icons.location_on_outlined,
+                            size: 16,
                           ),
+                          label: Text(pin.name.isEmpty ? 'View pin' : pin.name),
                         ),
-                      ),
-                  ],
-                  const Divider(height: 24),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(
-                          color: Theme.of(context).colorScheme.outlineVariant,
-                        ),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 10,
-                        ),
-                        child: Wrap(
-                          spacing: 12,
-                          runSpacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text('Total', style: lettering(13)),
-                            if (received[day]! > 0 || spent[day] == 0)
-                              Text(
-                                '+${ledger.currency.format(received[day]!)}',
-                                style: lettering(13, color: incomeColor),
-                              ),
-                            if (spent[day]! > 0)
-                              Text(
-                                '−${ledger.currency.format(spent[day]!)}',
-                                style: lettering(13, color: expenseColor),
-                              ),
-                          ],
-                        ),
-                      ),
+                    ],
+                  ),
+                  trailing: Text(
+                    '+${ledger.currency.format(credit.amount)}',
+                    style: lettering(
+                      15,
+                      weight: FontWeight.bold,
+                      color: incomeColor,
                     ),
                   ),
-                ],
+                ),
+            ],
+            const Divider(height: 24),
+            Align(
+              alignment: Alignment.centerRight,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text('Total', style: lettering(13)),
+                      if (received[day]! > 0 || spent[day] == 0)
+                        Text(
+                          '+${ledger.currency.format(received[day]!)}',
+                          style: lettering(13, color: incomeColor),
+                        ),
+                      if (spent[day]! > 0)
+                        Text(
+                          '−${ledger.currency.format(spent[day]!)}',
+                          style: lettering(13, color: expenseColor),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
-          ),
-      ],
+          ],
+        ],
+      ),
     );
   }
 }
@@ -877,6 +805,7 @@ class _InsightsPageState extends State<InsightsPage> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final tabScale = MediaQuery.textScalerOf(context).scale(13) / 13;
     final end = widget.day;
     final start = monthly
         ? DateTime(end.year, end.month)
@@ -895,20 +824,25 @@ class _InsightsPageState extends State<InsightsPage> {
     final cats = widget.ledger.categories.toList()
       ..sort((a, b) => amounts[b]!.compareTo(amounts[a]!));
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SegmentedButton<bool>(
-          segments: const [
-            ButtonSegment(value: false, label: Text('This week')),
-            ButtonSegment(value: true, label: Text('This month')),
-          ],
-          selected: {monthly},
-          onSelectionChanged: (values) =>
-              setState(() => monthly = values.first),
-          showSelectedIcon: false,
-        ),
-        const SizedBox(height: 16),
-        Panel(
+        TabbedPanel(
+          header: SlidingTabs(
+            widths: [94 * tabScale, 110 * tabScale],
+            active: monthly ? 1 : 0,
+            children: [
+              SlidingTabButton(
+                label: 'This week',
+                selected: !monthly,
+                onPressed: () => setState(() => monthly = false),
+              ),
+              SlidingTabButton(
+                label: 'This month',
+                selected: monthly,
+                onPressed: () => setState(() => monthly = true),
+              ),
+            ],
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

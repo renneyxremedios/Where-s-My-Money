@@ -54,9 +54,7 @@ class _TrackerShellState extends State<TrackerShell> {
     final motion = reducedMotion
         ? Duration.zero
         : const Duration(milliseconds: 230);
-    final wide = MediaQuery.sizeOf(context).width >= 780;
     final colors = Theme.of(context).colorScheme;
-    const contentWidth = 984.0;
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -70,73 +68,11 @@ class _TrackerShellState extends State<TrackerShell> {
             transformHitTests: false,
             child: Opacity(opacity: progress, child: child),
           ),
-          child: SingleChildScrollView(
-            physics: const ClampingScrollPhysics(),
-            padding: EdgeInsets.only(top: wide ? 33 : 20, bottom: 25),
-            child: LayoutBuilder(
-              builder: (context, bounds) {
-                final pageMargin = wide ? 28.0 : 17.0;
-                final contentInset = ((bounds.maxWidth - contentWidth) / 2)
-                    .clamp(pageMargin, double.infinity);
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: EdgeInsetsDirectional.only(
-                        start: contentInset,
-                        end: 14,
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Semantics(
-                              header: true,
-                              child: Text(
-                                widget.title,
-                                style: lettering(
-                                  wide ? 34 : 30,
-                                  weight: FontWeight.w700,
-                                  spacing: -1.2,
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (widget.onAppearanceChanged case final change?)
-                            AppearanceButton(onChanged: change),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: EdgeInsets.symmetric(horizontal: contentInset),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (tab == TrackerTab.today) ...[
-                            const SizedBox(height: 3),
-                            Text(
-                              DateFormat('EEEE, MMMM d').format(widget.day),
-                              style: lettering(
-                                13,
-                                color: colors.onSurfaceVariant,
-                                weight: FontWeight.w400,
-                              ),
-                            ),
-                          ],
-                          SizedBox(
-                            height: tab == TrackerTab.ledger
-                                ? 8
-                                : wide
-                                ? 23
-                                : 18,
-                          ),
-                          widget.child,
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
+          child: _TrackerPageLayout(
+            title: widget.title,
+            day: tab == TrackerTab.today ? widget.day : null,
+            onAppearanceChanged: widget.onAppearanceChanged,
+            child: widget.child,
           ),
         ),
       ),
@@ -150,7 +86,9 @@ class _TrackerShellState extends State<TrackerShell> {
           child: Center(
             heightFactor: 1,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: contentWidth),
+              constraints: const BoxConstraints(
+                maxWidth: TrackerPageHeader.contentWidth,
+              ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
@@ -272,6 +210,71 @@ class _TrackerShellState extends State<TrackerShell> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _TrackerPageLayout extends StatelessWidget {
+  const _TrackerPageLayout({
+    required this.title,
+    required this.child,
+    this.leading,
+    this.day,
+    this.onAppearanceChanged,
+  });
+
+  final String title;
+  final Widget child;
+  final Widget? leading;
+  final DateTime? day;
+  final ValueChanged<bool>? onAppearanceChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 780;
+    final colors = Theme.of(context).colorScheme;
+    return SingleChildScrollView(
+      physics: const ClampingScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 25),
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          final contentInset = TrackerPageHeader.contentInset(
+            bounds.maxWidth,
+            wide,
+          );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TrackerPageHeader(
+                title: title,
+                leading: leading,
+                onAppearanceChanged: onAppearanceChanged,
+              ),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: contentInset),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (day case final date?) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        DateFormat('EEEE, MMMM d').format(date),
+                        style: lettering(
+                          13,
+                          color: colors.onSurfaceVariant,
+                          weight: FontWeight.w400,
+                        ),
+                      ),
+                    ],
+                    SizedBox(height: wide ? 23 : 18),
+                    child,
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

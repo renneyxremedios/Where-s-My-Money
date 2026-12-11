@@ -22,6 +22,7 @@ class CategoryForm extends StatefulWidget {
 }
 
 class _CategoryFormState extends State<CategoryForm> {
+  static const _iconColumns = 5;
   final form = GlobalKey<FormState>();
   String name = '';
   late CategorySymbol symbol = widget.forPerson
@@ -103,16 +104,58 @@ class _CategoryFormState extends State<CategoryForm> {
     }
   }
 
+  Widget _iconGrid(Iterable<CategorySymbol> options) {
+    final icons = options.toList(growable: false);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var start = 0; start < icons.length; start += _iconColumns)
+          SizedBox(
+            height: 48,
+            child: Row(
+              children: [
+                for (var column = 0; column < _iconColumns; column++)
+                  Expanded(
+                    child: start + column < icons.length
+                        ? _iconButton(icons[start + column])
+                        : const SizedBox.shrink(),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _iconButton(CategorySymbol option) {
+    final selected = image == null && symbol == option;
+    final appearance = categorySymbols[option]!;
+    return Semantics(
+      selected: selected,
+      child: IconButton(
+        tooltip: appearance.label,
+        style: IconButton.styleFrom(
+          backgroundColor: selected
+              ? Theme.of(context).colorScheme.primaryContainer
+              : null,
+        ),
+        onPressed: loading
+            ? null
+            : () => setState(() {
+                symbol = option;
+                imageError = null;
+                image = null;
+              }),
+        icon: Icon(appearance.icon),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final suggested = [
-      if (widget.forPerson) CategorySymbol.person else CategorySymbol.label,
-      CategorySymbol.heart,
-      CategorySymbol.health,
-      CategorySymbol.home,
-    ];
-    if (!suggested.contains(symbol)) suggested[3] = symbol;
-    final icons = showAllIcons ? categorySymbols.keys : suggested;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 260);
     return AlertDialog(
       title: Text(widget.forPerson ? 'Add account' : 'Custom category'),
       content: SizedBox(
@@ -180,38 +223,31 @@ class _CategoryFormState extends State<CategoryForm> {
                 const SizedBox(height: 16),
                 const Text('Choose an icon'),
                 const SizedBox(height: 8),
-                LayoutBuilder(
-                  builder: (context, bounds) => Wrap(
+                _iconGrid(categorySymbols.keys.take(_iconColumns)),
+                AnimatedSwitcher(
+                  duration: duration,
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: Alignment.topCenter,
                     children: [
-                      for (final option in icons)
-                        SizedBox(
-                          width: bounds.maxWidth / (showAllIcons ? 5 : 4),
-                          height: 48,
-                          child: Semantics(
-                            selected: image == null && symbol == option,
-                            child: IconButton(
-                              tooltip: categorySymbols[option]!.label,
-                              style: IconButton.styleFrom(
-                                backgroundColor:
-                                    image == null && symbol == option
-                                    ? Theme.of(context)
-                                          .colorScheme
-                                          .primaryContainer
-                                    : null,
-                              ),
-                              onPressed: loading
-                                  ? null
-                                  : () => setState(() {
-                                      symbol = option;
-                                      imageError = null;
-                                      image = null;
-                                    }),
-                              icon: Icon(categorySymbols[option]!.icon),
-                            ),
+                      for (final child in previous)
+                        ExcludeFocus(
+                          child: ExcludeSemantics(
+                            child: IgnorePointer(child: child),
                           ),
                         ),
+                      ?current,
                     ],
                   ),
+                  transitionBuilder: (child, animation) => SizeTransition(
+                    sizeFactor: animation,
+                    alignment: Alignment.topCenter,
+                    child: FadeTransition(opacity: animation, child: child),
+                  ),
+                  child: showAllIcons
+                      ? _iconGrid(categorySymbols.keys.skip(_iconColumns))
+                      : const SizedBox.shrink(),
                 ),
                 SizedBox(
                   width: double.infinity,
@@ -221,10 +257,11 @@ class _CategoryFormState extends State<CategoryForm> {
                         : 'Show more icons',
                     onPressed: () =>
                         setState(() => showAllIcons = !showAllIcons),
-                    icon: Icon(
-                      showAllIcons
-                          ? Icons.keyboard_arrow_up_rounded
-                          : Icons.keyboard_arrow_down_rounded,
+                    icon: AnimatedRotation(
+                      turns: showAllIcons ? .5 : 0,
+                      duration: duration,
+                      curve: Curves.easeOutCubic,
+                      child: const Icon(Icons.keyboard_arrow_down_rounded),
                     ),
                   ),
                 ),

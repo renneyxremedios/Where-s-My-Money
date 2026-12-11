@@ -6,8 +6,8 @@ import 'design.dart';
 import 'forms.dart';
 import 'ledger.dart';
 
-class BorrowedLoansPanel extends StatelessWidget {
-  const BorrowedLoansPanel({
+class BorrowedLoansList extends StatelessWidget {
+  const BorrowedLoansList({
     super.key,
     required this.ledger,
     required this.today,
@@ -28,46 +28,44 @@ class BorrowedLoansPanel extends StatelessWidget {
     final dates = DateFormat.yMMMd();
     final currency = ledger.currency;
     final colors = Theme.of(context).colorScheme;
-    return Panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 8,
-        children: [
-          Text('Loans you owe', style: lettering(17, weight: FontWeight.bold)),
-          if (loans.isEmpty)
-            Text(
-              'No loans added.',
-              style: lettering(13, color: colors.onSurfaceVariant),
-            ),
-          for (final loan in loans)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(loan.lender),
-              subtitle: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        Text('Loans you owe', style: lettering(17, weight: FontWeight.bold)),
+        if (loans.isEmpty)
+          Text(
+            'No loans added.',
+            style: lettering(13, color: colors.onSurfaceVariant),
+          ),
+        for (final loan in loans)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(loan.lender),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${loan.repayment.label} · Borrowed ${dates.format(loan.borrowedOn)}',
+                ),
+                Text('Due ${dates.format(loan.dueOn)}'),
+                if (loan.monthlyAmount case final amount?)
+                  Text('${currency.format(amount)} per month'),
+                if (loan.lateRate > 0)
                   Text(
-                    '${loan.repayment.label} · Borrowed ${dates.format(loan.borrowedOn)}',
+                    '${loan.isOverdue(today) ? 'Estimated late interest' : 'Late interest'} '
+                    '${currency.format(loan.lateFee)} (${inputAmount(loan.lateRate)}%)',
                   ),
-                  Text('Due ${dates.format(loan.dueOn)}'),
-                  if (loan.monthlyAmount case final amount?)
-                    Text('${currency.format(amount)} per month'),
-                  if (loan.lateRate > 0)
-                    Text(
-                      '${loan.isOverdue(today) ? 'Estimated late interest' : 'Late interest'} '
-                      '${currency.format(loan.lateFee)} (${inputAmount(loan.lateRate)}%)',
-                    ),
-                  if (loan.paid)
-                    const Text('Paid')
-                  else if (loan.isOverdue(today))
-                    Text('Overdue', style: TextStyle(color: colors.error)),
-                ],
-              ),
-              trailing: Text(currency.format(loan.amount)),
-              onTap: () => edit(loan),
+                if (loan.paid)
+                  const Text('Paid')
+                else if (loan.isOverdue(today))
+                  Text('Overdue', style: TextStyle(color: colors.error)),
+              ],
             ),
-        ],
-      ),
+            trailing: Text(currency.format(loan.amount)),
+            onTap: () => edit(loan),
+          ),
+      ],
     );
   }
 }

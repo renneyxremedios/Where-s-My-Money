@@ -127,6 +127,25 @@ void main() {
       await tester.tap(find.text('Me'));
       await tester.pumpAndSettle();
       expect(find.text('Sign in or create an account'), findsOneWidget);
+      final titleX = tester.getTopLeft(find.text('Me').first).dx;
+      await tester.tap(find.text('Sign in or create an account'));
+      await tester.pumpAndSettle();
+      final accountHeader = find.byType(TrackerPageHeader);
+      expect(tester.widget<TrackerPageHeader>(accountHeader).title, 'Sign in');
+      final accountTitle = find.descendant(
+        of: accountHeader,
+        matching: find.text('Sign in'),
+      );
+      expect(tester.getTopLeft(accountTitle).dx, titleX);
+      expect(tester.getTopRight(find.byType(BackButton)).dx, lessThan(titleX));
+      await tester.tap(find.text('Create account'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TrackerPageHeader>(accountHeader).title,
+        'Create account',
+      );
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Settings'));
       await tester.pumpAndSettle();
       expect(find.text('Export backup'), findsOneWidget);
@@ -511,6 +530,8 @@ void main() {
           ),
         ),
       );
+      await preview(DeviceViewport.androidSmall);
+      expect(find.text('320 × 640 · 24'), findsOneWidget);
       await preview(DeviceViewport.androidCompact);
       expect(find.text('360 × 800 · 24'), findsOneWidget);
       await tester.tap(find.byKey(label));
@@ -518,8 +539,23 @@ void main() {
       expect(find.text('393 × 852 · 34'), findsOneWidget);
       await tester.tap(find.byKey(label));
       expect(presses, 2);
+      await preview(DeviceViewport.iosLarge);
+      expect(find.text('430 × 932 · 34'), findsOneWidget);
       await preview(DeviceViewport.actual);
       expect(find.text('800 × 600 · 0'), findsOneWidget);
+
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1105, 893);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await preview(DeviceViewport.androidCompact);
+      final device = find
+          .descendant(
+            of: find.byType(DevicePreviewFrame),
+            matching: find.byType(ClipRect),
+          )
+          .first;
+      expect(tester.getRect(device), const Rect.fromLTWH(373, 47, 360, 800));
     },
   );
 
@@ -533,6 +569,7 @@ void main() {
     String? data = const Ledger(funds: 10000).encode();
     await tester.pumpWidget(
       MaterialApp(
+        theme: darkMoneyTheme,
         home: TrackerHome(
           read: () async => data,
           write: (_, next) async {
@@ -553,10 +590,145 @@ void main() {
     expect(find.text('Spending trend'), findsNothing);
     await tap(find.text('Insights'));
     expect(find.text('Spending trend'), findsOneWidget);
+    final insightPanel = find.byType(TabbedPanel);
+    expect(
+      find.descendant(of: insightPanel, matching: find.text('Total spent')),
+      findsOneWidget,
+    );
+    final weekTab = tester.getRect(
+      find.widgetWithText(TextButton, 'This week'),
+    );
+    final monthTab = tester.getRect(
+      find.widgetWithText(TextButton, 'This month'),
+    );
+    final panel = tester.getRect(insightPanel);
+    expect(weekTab.top, closeTo(panel.top, .01));
+    expect(weekTab.left, closeTo(panel.left, .01));
+    expect(weekTab.height, closeTo(40, .01));
+    expect(weekTab.right, closeTo(monthTab.left, .01));
+    expect(weekTab.width, closeTo(monthTab.width, .01));
+    expect(monthTab.right, closeTo(panel.right, .01));
+    final contentCard = find.descendant(
+      of: insightPanel,
+      matching: find.byType(Panel),
+    );
+    expect(tester.getRect(contentCard).top, closeTo(weekTab.bottom, .01));
+    expect(tester.widget<Panel>(contentCard).openTop, isTrue);
+    final tabStrip = find.byType(SlidingTabs);
+    final rules = find.descendant(
+      of: tabStrip,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is AnimatedPositionedDirectional &&
+            widget.child is ColoredBox,
+      ),
+    );
+    expect(tester.getSize(rules.first).width, 0);
+    expect(tester.getRect(rules.last).left, closeTo(weekTab.right, .01));
+    expect(tester.getRect(rules.last).right, closeTo(panel.right, .01));
+    expect(tester.getRect(rules.last).bottom, closeTo(weekTab.bottom, .01));
+    await tap(find.text('This month'));
+    expect(tester.getRect(rules.first).right, closeTo(monthTab.left, .01));
+    expect(tester.getSize(rules.last).width, closeTo(0, .01));
+    expect(tester.widget<SlidingTabs>(tabStrip).active, 1);
+    final highlight = tester.widget<AnimatedPositionedDirectional>(
+      find.descendant(
+        of: tabStrip,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is AnimatedPositionedDirectional &&
+              widget.child is DecoratedBox,
+        ),
+      ),
+    );
+    expect(highlight.start, closeTo(weekTab.width, .01));
+    final decoration =
+        (highlight.child as DecoratedBox).decoration as BoxDecoration;
+    final outline = BorderSide(
+      color: Theme.of(tester.element(tabStrip)).colorScheme.outlineVariant,
+    );
+    expect(
+      decoration.border,
+      Border(top: outline, left: outline, right: outline),
+    );
+    final inactive = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, 'This week'),
+    );
+    final overlayColor = inactive.style!.overlayColor!;
+    expect(overlayColor.resolve({WidgetState.hovered}), Colors.transparent);
+    expect(
+      overlayColor.resolve({WidgetState.focused, WidgetState.hovered}),
+      isNot(Colors.transparent),
+    );
+    final inactiveFill = find.descendant(
+      of: tabStrip,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is DecoratedBox &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration as BoxDecoration).color ==
+                darkMoneyTheme.colorScheme.surfaceContainerLow,
+      ),
+    );
+    expect(inactiveFill, findsNothing);
     await tap(find.text('Ledger'));
+    expect(
+      Theme.of(tester.element(find.byTooltip('More categories'))).hoverColor,
+      Colors.transparent,
+    );
     expect(find.text('Add expense'), findsNothing);
     await tap(find.widgetWithText(FilledButton, 'Custom'));
     final dialog = find.byType(AlertDialog);
+    Future<void> verifyIconPicker() async {
+      Finder icon(String label) =>
+          find.descendant(of: dialog, matching: find.byTooltip(label));
+      final firstRow = [
+        'Person',
+        'Label',
+        'Heart',
+        'Health',
+        'Home',
+      ].map(icon).toList();
+      List<Offset> positions() => firstRow.map(tester.getCenter).toList();
+
+      final collapsed = positions();
+      expect(collapsed.map((point) => point.dy).toSet(), hasLength(1));
+      expect(icon('Rent'), findsNothing);
+      final iconButtons = find.descendant(
+        of: dialog,
+        matching: find.byType(IconButton),
+      );
+      expect(iconButtons, findsNWidgets(6)); // Five icons and the chevron.
+      expect(
+        tester.getCenter(find.byTooltip('Show more icons')).dy,
+        greaterThan(collapsed.first.dy),
+      );
+      final reveal = find.descendant(
+        of: dialog,
+        matching: find.byType(AnimatedSwitcher),
+      );
+      expect(tester.getSize(reveal).height, 0);
+      await tester.tap(find.byTooltip('Show more icons'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
+      final expandingHeight = tester.getSize(reveal).height;
+      await tester.pumpAndSettle();
+      expect(expandingHeight, greaterThan(0));
+      expect(expandingHeight, lessThan(tester.getSize(reveal).height));
+      final expanded = positions();
+      expect(
+        expanded.map((point) => point.dx),
+        collapsed.map((point) => point.dx),
+      );
+      expect(expanded.map((point) => point.dy).toSet(), hasLength(1));
+      expect(icon('Rent'), findsOneWidget);
+      await tap(find.byTooltip('Show fewer icons'));
+      expect(icon('Rent'), findsNothing);
+      expect(iconButtons, findsNWidgets(6));
+      expect(positions(), collapsed);
+    }
+
+    await verifyIconPicker();
     final categoryName = find
         .descendant(of: dialog, matching: find.byType(TextFormField))
         .first;
@@ -654,9 +826,25 @@ void main() {
     );
     final addCategory = find.byTooltip('Add custom category');
     expect(
-      tester.getTopLeft(receivableIcon).dy -
-          tester.getBottomLeft(addCategory).dy,
-      greaterThanOrEqualTo(10),
+      tester.getCenter(addCategory).dx,
+      greaterThan(tester.getCenter(receivableIcon).dx),
+    );
+    final quickAddIcon = find.descendant(
+      of: addCategory,
+      matching: find.byType(CircleAvatar),
+    );
+    expect(
+      tester.getCenter(quickAddIcon).dy,
+      closeTo(tester.getCenter(receivableIcon).dy, 2),
+    );
+    expect(tester.getSize(quickAddIcon), const Size.square(45));
+    expect(
+      find.descendant(of: addCategory, matching: find.text('Custom')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: quickAddPanel, matching: find.text('Shopping')),
+      findsNothing,
     );
     final collapsedArrowY = tester.getCenter(showCategories).dy;
     expect(find.text('Books'), findsNothing);
@@ -675,7 +863,8 @@ void main() {
     await tap(find.byTooltip('Close'));
     await tap(hideCategories);
     expect(find.text('Books'), findsNothing);
-    await tap(addCategory);
+    await tap(find.descendant(of: addCategory, matching: find.text('Custom')));
+    await verifyIconPicker();
     await tester.enterText(categoryName, 'Travel');
     await tap(find.text('Save category'));
     expect(
@@ -856,9 +1045,26 @@ void main() {
       closeTo(tester.getCenter(more).dy, 1),
     );
     final addAccountSize = tester.getSize(addAccount);
+    final addAccountShape = tester
+        .widget<FilledButton>(addAccount)
+        .style!
+        .shape!
+        .resolve({});
+    expect(
+      addAccountShape,
+      isA<RoundedRectangleBorder>().having(
+        (shape) => shape.borderRadius,
+        'corner radius',
+        const BorderRadius.all(Radius.circular(6)),
+      ),
+    );
     await tap(find.text('All'));
     final custom = find.widgetWithText(FilledButton, 'Custom');
     expect(tester.getSize(custom), addAccountSize);
+    expect(
+      tester.widget<FilledButton>(custom).style!.shape!.resolve({}),
+      addAccountShape,
+    );
     expect(addAccount, findsNothing);
     await tap(find.text('Receivables'));
     await tap(addAccount);
@@ -1239,6 +1445,11 @@ void main() {
     expect(find.text('₱940'), findsOneWidget);
     await tester.tap(find.text('Ledger'));
     await tester.pumpAndSettle();
+    final ledgerTitleStyle = tester
+        .widget<Text>(find.text('Ledger').first)
+        .style;
+    final ledgerPanelLeft = tester.getTopLeft(find.byType(TabbedPanel)).dx;
+    final ledgerTitleLeft = tester.getTopLeft(find.text('Ledger').first).dx;
     await tester.tap(find.byTooltip('More categories'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(PopupMenuItem<Object>, 'Food'));
@@ -1262,11 +1473,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('History'));
     await tester.pumpAndSettle();
-    expect(find.text('Add expense'), findsNothing);
+    expect(find.byType(AppBar), findsNothing);
+    expect(tester.widget<Text>(find.text('History')).style, ledgerTitleStyle);
+    expect(tester.getTopLeft(find.text('History')).dx, ledgerTitleLeft);
+    expect(tester.getTopLeft(find.byType(TabbedPanel)).dx, ledgerPanelLeft);
+    expect(find.text('Custom'), findsNothing);
+    expect(find.text('Cash Out'), findsNothing);
     await tester.tap(find.text('Coffee'));
     await tester.pumpAndSettle();
     expect(find.byType(EntryForm), findsNothing);
-    await tester.pageBack();
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
@@ -1358,6 +1574,10 @@ void main() {
     expect(afterIncome.balance, 120000);
     expect(afterIncome.schedules, isEmpty);
 
+    await tapText('Expenses');
+    expect(tester.widget<SlidingTabs>(find.byType(SlidingTabs)).active, 1);
+    expect(find.text('No recurring expenses yet.'), findsOneWidget);
+    expect(find.text('Scheduled income'), findsNothing);
     await tapText('Add recurring expense');
     await tester.enterText(find.byType(TextFormField).first, 'Groceries');
     await tester.enterText(find.byType(TextFormField).at(1), 'Rice');
@@ -1415,6 +1635,8 @@ void main() {
       }
 
       await tap('Plans');
+      await tap('Loans');
+      expect(find.text('Loans you owe'), findsOneWidget);
       await tap('Add loan');
       expect(find.byType(Dialog), findsOneWidget);
       await tester.enterText(

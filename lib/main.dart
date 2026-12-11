@@ -587,27 +587,26 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> readOnlyHistory() => Navigator.of(context).push<void>(
-    MaterialPageRoute(
-      builder: (_) => Scaffold(
-        appBar: AppBar(title: const Text('History')),
-        body: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(17),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 984),
-                child: LedgerPage(
-                  ledger: ledger!,
-                  openPerson: openReceivablePerson,
-                ),
+  Future<void> readOnlyHistory() {
+    final app = context.findAncestorStateOfType<_MoneyAppState>();
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          body: SafeArea(
+            child: _TrackerPageLayout(
+              title: 'History',
+              leading: const BackButton(),
+              onAppearanceChanged: app?.changeAppearance,
+              child: LedgerPage(
+                ledger: ledger!,
+                openPerson: openReceivablePerson,
               ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   void switchLedger(AccountLedger? selected) {
     readGeneration++;
@@ -1038,7 +1037,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
               ListTile(
                 leading: const Icon(Icons.aspect_ratio),
                 title: const Text('Device preview'),
-                subtitle: Text(app.viewport.label),
+                subtitle: Text('Developer · ${app.viewport.label}'),
                 onTap: () => Navigator.pop(context, 'preview'),
               ),
             if (user != null) ...[
