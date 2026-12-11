@@ -17,6 +17,7 @@ import 'forms.dart';
 import 'ledger.dart';
 import 'pages.dart';
 import 'planner.dart';
+import 'privacy_page.dart';
 import 'receivables_page.dart';
 import 'storage.dart';
 part 'shell.dart';
@@ -760,6 +761,13 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
           subtitle: const Text('View past transactions'),
           trailing: const Icon(Icons.chevron_right),
           onTap: available ? readOnlyHistory : null,
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(Icons.privacy_tip_outlined),
+          title: const Text('Privacy policy'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => openPrivacyPolicy(context),
         ),
       ],
     ),

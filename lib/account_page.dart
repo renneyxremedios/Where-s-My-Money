@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'account_api.dart';
 import 'design.dart';
+import 'privacy_page.dart';
 
 enum _AccountStep { signIn, signUp, verify, forgot, reset }
 
@@ -194,6 +195,12 @@ class _AccountPageState extends State<AccountPage> {
                         mainAxisSize: MainAxisSize.min,
                         spacing: 12,
                         children: [
+                          TextButton(
+                            onPressed: busy
+                                ? null
+                                : () => openPrivacyPolicy(context),
+                            child: const Text('Privacy policy'),
+                          ),
                           if (step == _AccountStep.signUp)
                             TextFormField(
                               controller: name,
