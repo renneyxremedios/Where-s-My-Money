@@ -1,12 +1,13 @@
 # Where's My Money?
 
-A personal expense tracker built with Flutter for iPhone, Android, Windows, and the web. The iPhone Home Screen widget shows available money and today's spending. The medium size also lists the latest three purchases. Guest ledgers stay on the device, and web account ledgers are saved in Neon Postgres.
+A personal expense tracker built with Flutter for iPhone, Android, Windows, and the web. The iPhone Home Screen widget shows available money and today's spending. The medium size also lists the latest three purchases. Guest ledgers stay on the device, and account ledgers are saved in Neon Postgres.
 
 In **Settings → Currency**, choose the currency for the whole ledger. New ledgers start in Philippine pesos (PHP). Changing the currency applies it to existing amounts at their face value. For example, ₱100 becomes US$100. Your backup saves the selected currency alongside your entries.
 
 ## Android and Windows
 
 - **Android.** Run `flutter build apk --release` with the Android SDK and a JDK available to Flutter. The installable APK is `build/app/outputs/flutter-apk/app-release.apk`. This project signs the APK with the local debug key for personal sideloading.
+- **Android store signing.** Keep your upload key out of Git. Set `storeFile`, `storePassword`, `keyAlias`, and `keyPassword` in the ignored `android/key.properties` file, set the environment variable `ORG_GRADLE_PROJECT_moneyStoreRelease=true`, then run `flutter build appbundle --release`. Use the same signing key when updating an existing installation.
 - **Windows.** Run `flutter build windows --release` with Visual Studio's **Desktop development with C++** workload and permission to create symlinks. On an x64 PC, run `wheres_my_money.exe` in `build/windows/x64/runner/Release`. Keep the executable, DLLs, and `data` folder together when moving the app.
 
 The native versions run directly on each device. Use **Settings → Export backup** and **Restore backup** to transfer the ledger from another device or the web version.
@@ -26,7 +27,11 @@ The native app and its WidgetKit extension are in the `ios` directory. A signed 
 
 The Flutter web release supports offline tracking and JSON backup/restore. Native Home Screen widgets come with the signed iPhone app. The web and native apps each have a local ledger. Use **Settings → Export backup** and **Restore backup** to move between them.
 
-The hosted web app also supports account sign-in. Use **Me → Sign in or create an account**. An empty account can copy its browser's guest records or import a JSON backup from **Me → Settings**. Sign in from another browser to open the same account ledger. [Neon and hosting setup](backend/README.md)
+The app opens to sign-in for signed-out users. Choose **Continue as guest** to use the device's local ledger offline. Use **Me → Settings → Export backup** to save it as a JSON file. You can sign in later from **Me** and choose whether to copy guest records into an empty account or import a backup.
+
+The privacy policy is available from sign-in and **Me**. On a configured account server, use **Me → Delete account** to remove your account and cloud ledger. Export a backup first if you want a copy.
+
+The hosted web app uses its own account API. To enable account sign-in in an Android, iOS or Windows build, add `--dart-define=MONEY_ACCOUNT_ORIGIN=https://your-host.example` to the Flutter build command, using the HTTPS origin hosting the app's backend. Native sign-in lasts for the current app process. A native build without a configured origin opens with guest access. [Neon and hosting setup](backend/README.md)
 
 From this project on Windows, with Flutter 3.50.1 available, run these commands in PowerShell.
 

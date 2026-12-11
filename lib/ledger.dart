@@ -745,13 +745,14 @@ class Ledger {
           .map((person) => person.toJson())
           .toList(),
   });
-  static Ledger decode(String raw) {
+  static Ledger decode(String raw, {bool cloudLimits = false}) {
     final m = jsonDecode(raw);
     if (m is! Map<String, dynamic> ||
         (m['version'] != 1 && m['version'] != 2) ||
         !m.containsKey('funds')) {
       throw const FormatException('Unsupported backup');
     }
+    if (cloudLimits) _checkCloudRecordLimits(m);
     final currency = LedgerCurrency.fromCode(m['currency']);
     final funds = m['funds'];
     if (funds != null &&
@@ -815,5 +816,33 @@ class Ledger {
       customCategories: customCategories,
       receivablePeople: people,
     )._checkReceivables();
+  }
+
+  static void _checkCloudRecordLimits(Map<String, dynamic> ledger) {
+    const maxRecords = 20000;
+    var count = 0;
+    for (final key in [
+      'expenses',
+      'income',
+      'additions',
+      'customCategories',
+      'receivablePeople',
+      'schedules',
+    ]) {
+      final records = (ledger[key] ?? const []) as List;
+      if (key == 'receivablePeople' && records.length > 500) {
+        throw const FormatException('Too many receivable people');
+      }
+      count += records.length;
+      if (count > maxRecords) throw const FormatException('Too many records');
+      if (key == 'schedules') {
+        for (final schedule in records) {
+          count += (schedule['items'] as List).length;
+          if (count > maxRecords) {
+            throw const FormatException('Too many records');
+          }
+        }
+      }
+    }
   }
 }

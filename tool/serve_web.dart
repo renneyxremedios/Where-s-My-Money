@@ -27,6 +27,7 @@ Future<void> main(List<String> arguments) async {
     'otf': 'font/otf',
     'woff2': 'font/woff2',
   };
+  final headers = await File('web/_headers').readAsLines();
   await for (final request in server) {
     final response = request.response;
     try {
@@ -50,6 +51,15 @@ Future<void> main(List<String> arguments) async {
           root.uri.resolveUri(Uri(pathSegments: name.split('/'))),
         );
         if (await file.exists()) {
+          for (final line in headers) {
+            final colon = line.indexOf(':');
+            if (colon > 0 && line.startsWith(' ')) {
+              response.headers.set(
+                line.substring(0, colon).trim(),
+                line.substring(colon + 1).trim(),
+              );
+            }
+          }
           response.headers.set(
             'Content-Type',
             types[name.split('.').last] ?? 'application/octet-stream',

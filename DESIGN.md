@@ -7,7 +7,7 @@ Use this guide when adding or changing screens, controls, or ledger flows. Reuse
 - Keep **Today**, **Ledger**, **Insights**, **Plans**, and **Me** in that order in the bottom navigation at every screen width. Keep the footer outside the scrolling content and respect the device safe area.
 - Start each tab with its page content. Use the time-based greeting as the Today heading. Use short page titles on the other tabs. Reserve app bars for pushed screens that need a back action.
 - Put Settings and read-only History under **Me**. Keep the **Ledger** filters on one row, starting with **All** and **Receivables**. Show up to five filters where space allows and move the rest into **More** on narrow screens. Use the app’s surface color, outline, and rounded corners for the menu. Place a blue action after **More**. Show **Custom** for transaction filters and **Add account** for Receivables. Keep the green **Cash In** and red **Cash Out** pills above the footer. History shows and filters saved transactions, including those in **Other**.
-- Use the supplied wallet logo at `web/icons/wallet-logo.png` via `BrandIcon`. Keep it recognizable on the balance card. Open directly into the app shell while the ledger opens.
+- Use the supplied wallet logo at `web/icons/wallet-logo.png` via `BrandIcon`. Keep it recognizable on the balance card. Start signed-out users at the full-page sign-in screen and offer **Continue as guest** alongside account access. Restore a valid account session directly into the app shell.
 - Reuse the existing surface, outline, text, and accent colors. Reserve the blue gradient for the balance card. Keep full-width forms and cards constrained on larger screens, and let content wrap on narrow screens and with larger text.
 - Keep text and actions that help someone understand, navigate, or complete a task. Today uses Quick add, Ledger offers the full transaction form, and Insights shows spending summaries and the spending trend.
 
@@ -23,11 +23,15 @@ Use this guide when adding or changing screens, controls, or ledger flows. Reuse
 
 ## Development preview
 
-Opt into the private **Me → Settings → Device preview** control in a local development build.
+Start the developer preview with the local account API, then open **Me → Settings → Device preview** after signing in or continuing as a guest.
 
 ```powershell
-flutter run -d edge --dart-define=MONEY_DEVICE_PREVIEW=true
+dart run tool/build_web.dart --device-preview
+Set-Location backend
+npm run dev:device-preview
 ```
+
+Open `http://127.0.0.1:8775`. This address has its own browser guest ledger. The usual release preview is at `http://127.0.0.1:8774`.
 
 Choose a compact or tall Android or iOS portrait viewport, then choose **Actual size** to reset. Presets show their logical dimensions and width-to-height ratio. They resize the Flutter viewport and approximate safe-area insets. Check the real Android or iOS platform separately for keyboard, device behavior, and physical touch.
 

@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { handleApi } from '../worker.mjs';
+import { validSnapshot } from '../generated/validate-ledger.mjs';
 
 const env = process.env;
 const origin = 'http://127.0.0.1:8774';
 const initial = JSON.stringify({ version: 1, currency: 'PHP', funds: 0, expenses: [] });
 const updated = JSON.stringify({ version: 2, currency: 'PHP', funds: 500, expenses: [], income: [] });
+const mockedEnv = {
+  DATABASE_URL: 'unused',
+  NEON_AUTH_BASE_URL: 'https://auth.example.test',
+  NEON_AUTH_COOKIE_SECRET: 'mock-cookie-secret-for-server-testing',
+};
 
 function request(path, { method = 'GET', body, cookie, account, requestOrigin = origin } = {}) {
   const headers = new Headers();
@@ -39,6 +45,112 @@ async function newTestAccount() {
 test('requires server-side account configuration', async () => {
   const response = await handleApi(new Request(`${origin}/api/account`), {});
   assert.equal(response.status, 503);
+});
+
+test('password recovery gives the same responses for missing accounts', async (t) => {
+  const body = { email: 'person@example.test', otp: '123456', type: 'forget-password' };
+  const responses = [
+    Response.json({ success: true }),
+    Response.json({ code: 'USER_NOT_FOUND' }, { status: 404 }),
+    Response.json({ code: 'INVALID_OTP' }, { status: 400 }),
+    Response.json({ code: 'USER_NOT_FOUND' }, { status: 404 }),
+    Response.json({ success: true }),
+  ];
+  t.mock.method(globalThis, 'fetch', async () => responses.shift());
+  const recover = async (action) => {
+    const response = await handleApi(new Request(`${origin}/api/auth/email-otp/${action}`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }), mockedEnv);
+    return { status: response.status, body: await response.json() };
+  };
+  const sent = { status: 200, body: {} };
+  assert.deepEqual(await recover('request-password-reset'), sent);
+  assert.deepEqual(await recover('request-password-reset'), sent);
+  const invalid = {
+    status: 400,
+    body: { code: 'INVALID_OTP', message: 'The reset code is invalid or expired.' },
+  };
+  assert.deepEqual(await recover('check-verification-otp'), invalid);
+  assert.deepEqual(await recover('check-verification-otp'), invalid);
+  assert.deepEqual(await recover('check-verification-otp'), sent);
+});
+
+test('cloud validation supports both backup versions and rejects undecodable records', () => {
+  const expense = { id: 'expense', category: 'food', note: 'Coffee', amount: 500, day: '2026-12-05', counted: false };
+  assert.equal(validSnapshot(initial), true);
+  assert.equal(validSnapshot(updated), true);
+  assert.equal(validSnapshot(JSON.stringify({ ...JSON.parse(initial), expenses: [expense] })), true);
+  assert.equal(validSnapshot(JSON.stringify({ ...JSON.parse(initial), expenses: [{ ...expense, amount: '500' }] })), false);
+  assert.equal(validSnapshot(JSON.stringify({ ...JSON.parse(initial), expenses: Array(20001).fill(expense) })), false);
+});
+
+test('account API limits auth bodies and handles denied rate-limit decisions', async (t) => {
+  const upstream = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  const signIn = (email, config) => handleApi(new Request(`${origin}/api/auth/sign-in/email`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password: 'test-password' }),
+  }), config);
+  assert.equal((await signIn('x'.repeat(8192), mockedEnv)).status, 413);
+  const denied = await signIn('sample@example.test', {
+    ...mockedEnv, AUTH_EMAIL_LIMIT: { limit: () => ({ success: false }) },
+  });
+  assert.equal(denied.status, 429);
+  assert.equal(denied.headers.get('retry-after'), '60');
+  assert.equal(upstream.mock.callCount(), 0);
+});
+
+test('public account access requires a verified email', async (t) => {
+  const user = { id: 'test-user', email: 'sample@example.test', emailVerified: false };
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ user }));
+  const account = () => handleApi(new Request('https://app.example.test/api/account'), mockedEnv);
+  assert.deepEqual(await (await account()).json(), { user: null });
+  user.emailVerified = true;
+  assert.deepEqual(await (await account()).json(), { user: { id: user.id, email: user.email } });
+});
+
+test('account deletion checks the migration and reauthenticates before requesting deletion', async (t) => {
+  const user = { id: 'test-user', email: 'sample@example.test', emailVerified: true };
+  const config = {
+    ...mockedEnv, NEON_PROJECT_ID: 'test-project', NEON_BRANCH_ID: 'test-branch', NEON_ACCOUNT_DELETE_KEY: 'mock-key',
+  };
+  let deletionCount = 0;
+  let configuredAuthUrl = 'https://another-branch.example.test';
+  t.mock.method(globalThis, 'fetch', async (target, init) => {
+    const url = new URL(target);
+    if (url.hostname === 'console.neon.tech') {
+      if (url.pathname === '/api/v2/projects/test-project/branches/test-branch/auth') {
+        return Response.json({ base_url: configuredAuthUrl });
+      }
+      assert.equal(url.pathname, '/api/v2/projects/test-project/branches/test-branch/auth/users/test-user');
+      assert.equal(init.method, 'DELETE');
+      deletionCount++;
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname === '/get-session') return Response.json({ user });
+    if (url.pathname === '/sign-out') return Response.json({});
+    if (url.pathname === '/sign-in/email') {
+      if (JSON.parse(init.body).password !== 'test-password') return Response.json({}, { status: 401 });
+      return Response.json({ user }, { headers: { 'Set-Cookie': '__Secure-neon-auth.session_token=mock; Path=/' } });
+    }
+    throw new Error(`Unexpected test request to ${url.pathname}`);
+  });
+  const remove = (password, ready) => handleApi(new Request(`${origin}/api/account`, {
+    method: 'DELETE',
+    headers: { Origin: origin, 'Content-Type': 'application/json', 'X-WMM-Account': user.id },
+    body: JSON.stringify({ password }),
+  }), config, { deletionReady: async () => ready });
+  assert.equal((await remove('test-password', false)).status, 503);
+  assert.equal((await remove('incorrect-password', true)).status, 403);
+  assert.equal((await remove('test-password', true)).status, 503);
+  assert.equal(deletionCount, 0);
+  configuredAuthUrl = mockedEnv.NEON_AUTH_BASE_URL;
+  const removed = await remove('test-password', true);
+  assert.equal(removed.status, 200);
+  assert.equal(deletionCount, 1);
+  assert.match(removed.headers.get('set-cookie'), /Max-Age=0/);
 });
 
 test('Neon sign-in, ledger isolation, retryable import, and concurrent saves', {

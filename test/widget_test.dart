@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:wheres_my_money/account_api.dart';
 import 'package:wheres_my_money/currency.dart';
 import 'package:wheres_my_money/design.dart';
 import 'package:wheres_my_money/device_preview.dart';
@@ -16,6 +19,237 @@ Future<void> openTracker(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'Copying guest records requires confirmation and keeps the local ledger',
+    (tester) async {
+      final guest = const Ledger(funds: 12300).encode();
+      String? copied;
+      final api = AccountApi(
+        origin: Uri.parse('https://app.example.test'),
+        client: MockClient((request) async {
+          switch (request.url.path) {
+            case '/api/account':
+              return http.Response(
+                '{"user":{"id":"cloud","email":"user@example.test"}}',
+                200,
+              );
+            case '/api/ledger':
+              return http.Response(
+                jsonEncode({
+                  'revision': copied == null ? 0 : 1,
+                  'snapshot': copied,
+                }),
+                200,
+              );
+            case '/api/ledger/import':
+              copied = jsonDecode(request.body)['snapshot'] as String;
+              return http.Response('{"revision":1}', 200);
+            default:
+              throw StateError('Unexpected request: ${request.url.path}');
+          }
+        }),
+      );
+      addTearDown(api.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TrackerHome(
+            requireAccessChoice: true,
+            accounts: api,
+            read: () async => guest,
+            write: (_, _) async =>
+                throw StateError('Guest records must stay unchanged.'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Me'));
+      await tester.pumpAndSettle();
+      final copy = find.text('Copy guest records to account');
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Your original guest records stay on this device.'),
+        findsOneWidget,
+      );
+      expect(copied, isNull);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(copied, isNull);
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Copy to account'));
+      await tester.pumpAndSettle();
+      expect(copied, guest);
+      expect(copy, findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Guest entry waits for a choice and keeps backup export available',
+    (tester) async {
+      final session = Completer<http.Response>();
+      final api = AccountApi(
+        origin: Uri.parse('https://app.example.test'),
+        client: MockClient((_) => session.future),
+      );
+      addTearDown(api.close);
+      var localReads = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TrackerHome(
+            requireAccessChoice: true,
+            accounts: api,
+            read: () async {
+              localReads++;
+              return null;
+            },
+          ),
+        ),
+      );
+      expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+      expect(find.text('Quick add'), findsNothing);
+      expect(localReads, 0);
+      final guest = find.text('Continue as guest');
+      await tester.ensureVisible(guest);
+      await tester.tap(guest);
+      await tester.pumpAndSettle();
+      session.complete(
+        http.Response(
+          '{"user":{"id":"cloud","email":"user@example.test"}}',
+          200,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Quick add'), findsOneWidget);
+      expect(localReads, 1);
+      await tester.tap(find.text('Me'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign in or create an account'), findsOneWidget);
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.text('Export backup'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Launch sign-in opens the account and sign-out returns to login',
+    (tester) async {
+      var signedIn = false;
+      final api = AccountApi(
+        origin: Uri.parse('https://app.example.test'),
+        client: MockClient((request) async {
+          switch (request.url.path) {
+            case '/api/account':
+              return http.Response(
+                signedIn
+                    ? '{"user":{"id":"cloud","email":"user@example.test"}}'
+                    : '{"user":null}',
+                200,
+              );
+            case '/api/auth/sign-in/email':
+              signedIn = true;
+              return http.Response('{}', 200);
+            case '/api/auth/sign-out':
+              signedIn = false;
+              return http.Response('{}', 200);
+            case '/api/ledger':
+              expect(request.headers['X-WMM-Account'], 'cloud');
+              return http.Response(
+                jsonEncode({
+                  'revision': 1,
+                  'snapshot': const Ledger().encode(),
+                }),
+                200,
+              );
+            default:
+              throw StateError('Unexpected request: ${request.url.path}');
+          }
+        }),
+      );
+      addTearDown(api.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TrackerHome(requireAccessChoice: true, accounts: api),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextFormField).first,
+        'user@example.test',
+      );
+      await tester.enterText(find.byType(TextFormField).last, 'test-password');
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await tester.pumpAndSettle();
+      expect(find.text('Quick add'), findsOneWidget);
+      await tester.tap(find.text('Me'));
+      await tester.pumpAndSettle();
+      expect(find.text('user@example.test'), findsOneWidget);
+      await tester.tap(find.text('Sign out'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+      expect(find.text('Continue as guest'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('Account deletion confirms the password and clears the tracker', (
+    tester,
+  ) async {
+    var deletionRequests = 0;
+    final api = AccountApi(
+      origin: Uri.parse('https://app.example.test'),
+      client: MockClient((request) async {
+        if (request.method == 'DELETE') {
+          expect(request.url.path, '/api/account');
+          expect(request.headers['X-WMM-Account'], 'cloud');
+          expect(jsonDecode(request.body), {'password': 'test-password'});
+          deletionRequests++;
+          return http.Response('{}', 200);
+        }
+        if (request.url.path == '/api/account') {
+          return http.Response(
+            '{"user":{"id":"cloud","email":"user@example.test"},"canDeleteAccount":true}',
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({'revision': 1, 'snapshot': const Ledger().encode()}),
+          200,
+        );
+      }),
+    );
+    addTearDown(api.close);
+    await tester.pumpWidget(
+      MaterialApp(home: TrackerHome(requireAccessChoice: true, accounts: api)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Me'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete account'));
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    final confirm = find.descendant(
+      of: dialog,
+      matching: find.widgetWithText(TextButton, 'Delete account'),
+    );
+    expect(tester.widget<TextButton>(confirm).onPressed, isNull);
+    expect(deletionRequests, 0);
+    await tester.enterText(
+      find.descendant(of: dialog, matching: find.byType(TextField)),
+      'test-password',
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextButton>(confirm).onPressed, isNotNull);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(deletionRequests, 1);
+    expect(find.text('Continue as guest'), findsOneWidget);
+    expect(find.text('user@example.test'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Opens the tracker as soon as the saved ledger is ready', (
     tester,
   ) async {

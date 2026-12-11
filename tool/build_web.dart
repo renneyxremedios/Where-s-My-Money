@@ -1,17 +1,36 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:wheres_my_money/privacy_policy.dart';
+
+import 'build_ledger_validator.dart' as validator;
+
 /// Package the web release with its fonts and renderer in the offline cache.
 /// The cache identifier changes when any file in the built app changes.
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
+  final devicePreview =
+      arguments.length == 1 && arguments.single == '--device-preview';
+  if (arguments.isNotEmpty && !devicePreview) {
+    stderr.writeln('Usage: dart run tool/build_web.dart [--device-preview]');
+    exitCode = 64;
+    return;
+  }
+  final output = devicePreview ? 'build/web-device-preview' : 'build/web';
+  await validator.main();
+  if (exitCode != 0) return;
   final result = await Process.start(
     Platform.isWindows ? 'flutter.bat' : 'flutter',
     [
       'build',
       'web',
-      '--release',
       '--no-web-resources-cdn',
       '--web-content-hash',
+      if (devicePreview) ...[
+        '--profile',
+        '--dart-define=MONEY_DEVICE_PREVIEW=true',
+        '--output=$output',
+      ] else
+        '--release',
     ],
     runInShell: Platform.isWindows,
     mode: ProcessStartMode.inheritStdio,
@@ -21,7 +40,7 @@ Future<void> main() async {
     exitCode = status;
     return;
   }
-  final dir = Directory('build/web');
+  final dir = Directory(output);
   // Incremental Flutter builds can retain a loader from the previous release.
   final bootstrap = File('${dir.path}/flutter_bootstrap.js');
   final entrypoint = RegExp(r'\bmain\.dart\.[a-f0-9]+\.js\b');
@@ -36,6 +55,7 @@ Future<void> main() async {
   }
   final updatedLoader = loader.replaceAll(entrypoint, compiled.single);
   if (loader != updatedLoader) await bootstrap.writeAsString(updatedLoader);
+  await writePrivacyPages(dir);
 
   final files = <String>[];
   await for (final item in dir.list(recursive: true)) {
@@ -43,6 +63,7 @@ Future<void> main() async {
     final name = item.path.substring(dir.path.length + 1).replaceAll('\\', '/');
     if (name == 'offline-worker.js' ||
         name == 'flutter_service_worker.js' ||
+        name == '_headers' ||
         name.endsWith('.map') ||
         name.startsWith('.') ||
         name.endsWith('.symbols')) {
@@ -57,6 +78,7 @@ Future<void> main() async {
 const prefix = 'wmm:' + self.registration.scope + ':';
 const version = prefix + '$version';
 const files = ${jsonEncode(files)};
+const scope = new URL(self.registration.scope);
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(version);
@@ -76,9 +98,12 @@ self.addEventListener('activate', event => {
 });
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET' || !event.request.url.startsWith(self.registration.scope)) return;
+  const path = new URL(event.request.url).pathname.slice(scope.pathname.length);
+  if (path.startsWith('api/')) return;
   event.respondWith((async () => {
     const cache = await caches.open(version);
-    const key = event.request.mode === 'navigate' ? new URL('index.html', self.registration.scope) : event.request;
+    const key = event.request.mode === 'navigate' && !files.includes(path)
+      ? new URL('index.html', scope) : event.request;
     const current = await cache.match(key, {ignoreSearch:true});
     if (current) return current;
     if (event.request.mode !== 'navigate') {
@@ -96,5 +121,52 @@ self.addEventListener('fetch', event => {
   // Older cached Flutter bootstraps used this URL for the same scope.
   // Serve our worker there too so they cannot replace it with Flutter's stub.
   await File('${dir.path}/flutter_service_worker.js').writeAsString(worker);
-  stdout.writeln('Offline release ready in build/web (${files.length} files).');
+  stdout.writeln('Offline web build ready in $output (${files.length} files).');
 }
+
+Future<void> writePrivacyPages(Directory dir) async {
+  const escape = HtmlEscape();
+  final sections = privacySections
+      .map(
+        (section) =>
+            '<h2>${escape.convert(section.title)}</h2>'
+            '<p>${escape.convert(section.text)}</p>',
+      )
+      .join('\n');
+  await File('${dir.path}/privacy.html')
+      .writeAsString(privacyHtml('Privacy policy', sections));
+  await File('${dir.path}/delete-account.html').writeAsString(
+    privacyHtml('Delete your account', '''
+<p>Sign in to Where’s My Money? with the account you want to delete.</p>
+<ol>
+  <li>Open <strong>Me</strong> and choose <strong>Delete account</strong>.</li>
+  <li>Review what will be removed and enter your current password.</li>
+  <li>Choose <strong>Delete account</strong> to permanently remove your account and its cloud ledger.</li>
+</ol>
+<p>To keep a copy of your ledger, use <strong>Settings → Export backup</strong> before deleting the account.</p>
+<p><a href="privacy.html">Read the privacy policy</a></p>
+'''),
+  );
+}
+
+String privacyHtml(String title, String content) =>
+    '''
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title · Where’s My Money?</title>
+<style>
+  :root { color-scheme: light dark; font: 1rem/1.6 system-ui, sans-serif; }
+  main { max-width: 40rem; margin: 2rem auto; padding: 0 1.25rem; }
+  h1, h2 { line-height: 1.2; }
+  h2 { margin-top: 1.5rem; }
+  li + li { margin-top: 0.5rem; }
+</style>
+<main>
+  <a href="./">Where’s My Money?</a>
+  <h1>$title</h1>
+  $content
+</main>
+</html>
+''';

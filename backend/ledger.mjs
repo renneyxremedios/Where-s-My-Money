@@ -3,6 +3,21 @@ import { neon } from '@neondatabase/serverless';
 export function neonLedger(databaseUrl) {
   const sql = neon(databaseUrl);
   return {
+    async deletionReady() {
+      const [row] = await sql`
+        SELECT EXISTS (
+          SELECT 1 FROM pg_constraint AS constraint_info
+          JOIN pg_class AS target ON target.oid = constraint_info.confrelid
+          JOIN pg_namespace AS target_schema ON target_schema.oid = target.relnamespace
+          WHERE constraint_info.conrelid = 'money.ledgers'::regclass
+            AND constraint_info.conname = 'ledgers_auth_user_fkey'
+            AND constraint_info.contype = 'f' AND constraint_info.confdeltype = 'c'
+            AND constraint_info.convalidated
+            AND target_schema.nspname = 'neon_auth' AND target.relname = 'user'
+        ) AS ready
+      `;
+      return row.ready === true;
+    },
     async read(userId) {
       const [row] = await sql`
         SELECT revision, snapshot FROM money.ledgers WHERE user_id = ${userId}

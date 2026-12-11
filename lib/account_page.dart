@@ -1,14 +1,24 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'account_api.dart';
+import 'privacy_page.dart';
 import 'design.dart';
 
-enum _AccountStep { signIn, signUp, verify, forgot, reset }
+enum _AccountStep { signIn, signUp, verify, forgot, resetCode, reset }
 
 class AccountPage extends StatefulWidget {
-  const AccountPage({super.key, required this.api});
+  const AccountPage({
+    super.key,
+    required this.api,
+    this.onSignedIn,
+    this.onGuest,
+  });
 
-  final AccountApi api;
+  final AccountApi? api;
+  final ValueChanged<AccountUser>? onSignedIn;
+  final VoidCallback? onGuest;
 
   @override
   State<AccountPage> createState() => _AccountPageState();
@@ -19,58 +29,100 @@ class _AccountPageState extends State<AccountPage> {
   final name = TextEditingController();
   final email = TextEditingController();
   final password = TextEditingController();
+  final confirmation = TextEditingController();
   final code = TextEditingController();
+  final resetCooldowns = <String, ({int minutes, Timer timer})>{};
   var step = _AccountStep.signIn;
   bool busy = false;
+  bool showPassword = false, showConfirmation = false;
   String? feedback;
+  String? errorText;
+  static const invalidCode =
+      'That code is invalid or expired. Try again or request a new code.';
   bool get hasPassword => switch (step) {
     _AccountStep.signIn || _AccountStep.signUp || _AccountStep.reset => true,
     _ => false,
   };
-  bool get hasCode => step == _AccountStep.verify || step == _AccountStep.reset;
+  bool get hasCode =>
+      step == _AccountStep.verify || step == _AccountStep.resetCode;
+  bool get needsConfirmation =>
+      step == _AccountStep.signUp || step == _AccountStep.reset;
 
-  void changeStep(_AccountStep next, {String? message}) => setState(() {
-    step = next;
-    feedback = message;
-    code.clear();
-  });
+  void changeStep(_AccountStep next, {String? message, String? error}) =>
+      setState(() {
+        step = next;
+        feedback = message;
+        errorText = error;
+        password.clear();
+        confirmation.clear();
+        showPassword = showConfirmation = false;
+        if (next != _AccountStep.reset) code.clear();
+      });
+
+  int resendSeconds(String address) {
+    final cooldown = resetCooldowns[address.toLowerCase()];
+    if (cooldown == null || !cooldown.timer.isActive) return 0;
+    return cooldown.minutes * 60 - cooldown.timer.tick;
+  }
+
+  Future<void> requestResetCode(String address) async {
+    if (resendSeconds(address) == 0) {
+      await widget.api!.auth('email-otp/request-password-reset', {
+        'email': address,
+      });
+      if (!mounted) return;
+      final key = address.toLowerCase();
+      final previous = resetCooldowns[key]?.minutes ?? 0;
+      final minutes = previous < 4 ? previous + 1 : 4;
+      final timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (timer.tick >= minutes * 60) timer.cancel();
+        if (step == _AccountStep.resetCode &&
+            email.text.trim().toLowerCase() == key) {
+          setState(() {});
+        }
+      });
+      resetCooldowns[key] = (minutes: minutes, timer: timer);
+    }
+    changeStep(_AccountStep.resetCode);
+  }
 
   Future<void> submit() async {
     if (busy || !form.currentState!.validate()) return;
+    final api = widget.api!;
     setState(() {
       busy = true;
       feedback = null;
+      errorText = null;
     });
     final address = email.text.trim();
     final credentials = {'email': address, 'password': password.text};
     try {
       switch (step) {
         case _AccountStep.signIn:
-          await widget.api.auth('sign-in/email', credentials);
+          await api.auth('sign-in/email', credentials);
         case _AccountStep.signUp:
-          await widget.api.auth('sign-up/email', {
+          await api.auth('sign-up/email', {
             ...credentials,
             'name': name.text.trim(),
           });
         case _AccountStep.verify:
-          await widget.api.auth('email-otp/verify-email', {
+          await api.auth('email-otp/verify-email', {
             'email': address,
             'otp': code.text.trim(),
           });
         case _AccountStep.forgot:
-          await widget.api.auth('email-otp/request-password-reset', {
+          await requestResetCode(address);
+          return;
+        case _AccountStep.resetCode:
+          await api.auth('email-otp/check-verification-otp', {
             'email': address,
+            'type': 'forget-password',
+            'otp': code.text.trim(),
           });
-          if (mounted) {
-            changeStep(
-              _AccountStep.reset,
-              message:
-                  'If the email has an account, a reset code is on its way.',
-            );
-          }
+          if (mounted) changeStep(_AccountStep.reset);
           return;
         case _AccountStep.reset:
-          await widget.api.auth('email-otp/reset-password', {
+          await api.auth('email-otp/reset-password', {
             ...credentials,
             'otp': code.text.trim(),
           });
@@ -82,10 +134,14 @@ class _AccountPageState extends State<AccountPage> {
           }
           return;
       }
-      final user = await widget.api.session();
+      final user = await api.session();
       if (!mounted) return;
       if (user != null) {
-        Navigator.pop(context, user);
+        if (widget.onSignedIn case final onSignedIn?) {
+          onSignedIn(user);
+        } else {
+          Navigator.pop(context, user);
+        }
       } else if (step == _AccountStep.signUp) {
         changeStep(
           _AccountStep.verify,
@@ -98,7 +154,8 @@ class _AccountPageState extends State<AccountPage> {
         );
       } else {
         setState(
-          () => feedback = 'The session could not be opened. Please try again.',
+          () =>
+              errorText = 'The session could not be opened. Please try again.',
         );
       }
     } on AccountException catch (error) {
@@ -108,12 +165,15 @@ class _AccountPageState extends State<AccountPage> {
           _AccountStep.verify,
           message: 'Verify your email to sign in.',
         );
+      } else if (step == _AccountStep.reset && error.code == 'INVALID_OTP') {
+        changeStep(_AccountStep.resetCode, error: invalidCode);
       } else {
         setState(
-          () => feedback = switch (error.code) {
+          () => errorText = switch (error.code) {
             'INVALID_EMAIL_OR_PASSWORD' => 'Check your email and password.',
             'INVALID_OTP' ||
-            'OTP_EXPIRED' => 'The code is incorrect or expired.',
+            'OTP_EXPIRED' ||
+            'TOO_MANY_ATTEMPTS' => invalidCode,
             'USER_ALREADY_EXISTS' || 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL' =>
               'Try signing in or resetting your password.',
             _ when error.status == 429 =>
@@ -125,7 +185,7 @@ class _AccountPageState extends State<AccountPage> {
     } catch (_) {
       if (mounted) {
         setState(
-          () => feedback = 'Could not reach the account service. Try again.',
+          () => errorText = 'Could not reach the account service. Try again.',
         );
       }
     } finally {
@@ -134,11 +194,21 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   Future<void> resendCode() async {
-    if (busy) return;
-    setState(() => busy = true);
+    final address = email.text.trim();
+    final resettingPassword = step == _AccountStep.resetCode;
+    if (busy || (resettingPassword && resendSeconds(address) > 0)) return;
+    setState(() {
+      busy = true;
+      feedback = null;
+      errorText = null;
+    });
     try {
-      await widget.api.auth('email-otp/send-verification-otp', {
-        'email': email.text.trim(),
+      if (resettingPassword) {
+        await requestResetCode(address);
+        return;
+      }
+      await widget.api!.auth('email-otp/send-verification-otp', {
+        'email': address,
         'type': 'email-verification',
       });
       if (mounted) {
@@ -147,7 +217,7 @@ class _AccountPageState extends State<AccountPage> {
     } catch (_) {
       if (mounted) {
         setState(
-          () => feedback = 'Could not request a new code. Try again shortly.',
+          () => errorText = 'Could not request a new code. Try again shortly.',
         );
       }
     } finally {
@@ -157,11 +227,64 @@ class _AccountPageState extends State<AccountPage> {
 
   @override
   void dispose() {
+    for (final cooldown in resetCooldowns.values) {
+      cooldown.timer.cancel();
+    }
     name.dispose();
     email.dispose();
     password.dispose();
+    confirmation.dispose();
     code.dispose();
     super.dispose();
+  }
+
+  Widget passwordField({bool confirm = false}) {
+    final signingIn = step == _AccountStep.signIn;
+    final visible = confirm ? showConfirmation : showPassword;
+    final label = confirm
+        ? 'Confirm password'
+        : step == _AccountStep.reset
+        ? 'New password'
+        : 'Password';
+    final done = confirm || !needsConfirmation;
+    return TextFormField(
+      controller: confirm ? confirmation : password,
+      enabled: !busy,
+      obscureText: !visible,
+      autofillHints: [
+        signingIn ? AutofillHints.password : AutofillHints.newPassword,
+      ],
+      textInputAction: done ? TextInputAction.done : TextInputAction.next,
+      onFieldSubmitted: done ? (_) => submit() : null,
+      decoration: InputDecoration(
+        labelText: label,
+        suffixIcon: IconButton(
+          tooltip:
+              '${visible ? 'Hide' : 'Show'} ${confirm ? 'confirmed password' : 'password'}',
+          icon: Icon(
+            visible ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+          ),
+          onPressed: busy
+              ? null
+              : () => setState(() {
+                  if (confirm) {
+                    showConfirmation = !visible;
+                  } else {
+                    showPassword = !visible;
+                  }
+                }),
+        ),
+      ),
+      validator: (value) {
+        if (confirm) {
+          return value == password.text ? null : 'Passwords must match.';
+        }
+        if (value!.isEmpty) return 'Enter your password.';
+        return !signingIn && value.length < 8
+            ? 'Use at least 8 characters.'
+            : null;
+      },
+    );
   }
 
   @override
@@ -171,20 +294,36 @@ class _AccountPageState extends State<AccountPage> {
       _AccountStep.signUp => 'Create account',
       _AccountStep.verify => 'Verify email',
       _AccountStep.forgot => 'Reset password',
+      _AccountStep.resetCode => 'Enter reset code',
       _AccountStep.reset => 'Set new password',
     };
+    final action = switch (step) {
+      _AccountStep.forgot => 'Send reset code',
+      _AccountStep.resetCode => 'Verify code',
+      _AccountStep.reset => 'Update password',
+      _ => title,
+    };
     final signingIn = step == _AccountStep.signIn;
+    final onGuest = widget.onGuest;
+    final enteringResetCode = step == _AccountStep.resetCode;
+    final settingPassword = step == _AccountStep.reset;
+    final seconds = enteringResetCode ? resendSeconds(email.text.trim()) : 0;
+    final countdown =
+        '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+    final colors = Theme.of(context).colorScheme;
     return PopScope(
       canPop: !busy,
       child: Scaffold(
-        appBar: AppBar(title: Text(title)),
+        appBar: onGuest == null ? AppBar(title: Text(title)) : null,
         body: SafeArea(
-          child: Align(
-            alignment: Alignment.topCenter,
+          child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 24,
+                ),
                 child: Panel(
                   child: AutofillGroup(
                     child: Form(
@@ -194,103 +333,158 @@ class _AccountPageState extends State<AccountPage> {
                         mainAxisSize: MainAxisSize.min,
                         spacing: 12,
                         children: [
-                          if (step == _AccountStep.signUp)
-                            TextFormField(
-                              controller: name,
-                              enabled: !busy,
-                              autofillHints: const [AutofillHints.name],
-                              textInputAction: TextInputAction.next,
-                              decoration: const InputDecoration(
-                                labelText: 'Name',
-                              ),
-                              validator: (value) => value!.trim().isEmpty
-                                  ? 'Enter your name.'
-                                  : null,
+                          if (onGuest != null) ...[
+                            const Center(child: BrandIcon(size: 64)),
+                            Text(
+                              brandName,
+                              style: lettering(26, weight: FontWeight.bold),
+                              textAlign: TextAlign.center,
                             ),
-                          TextFormField(
-                            controller: email,
-                            enabled: !busy && !hasCode,
-                            keyboardType: TextInputType.emailAddress,
-                            autofillHints: const [AutofillHints.email],
-                            textInputAction: TextInputAction.next,
-                            decoration: const InputDecoration(
-                              labelText: 'Email',
-                            ),
-                            validator: (value) =>
-                                RegExp(r'^\S+@\S+\.\S+$')
-                                    .hasMatch(value!.trim())
+                          ],
+                          TextButton(
+                            onPressed: busy
                                 ? null
-                                : 'Enter a valid email.',
+                                : () => openPrivacyPolicy(context),
+                            child: const Text('Privacy policy'),
                           ),
-                          if (hasCode)
-                            TextFormField(
-                              controller: code,
-                              enabled: !busy,
-                              keyboardType: TextInputType.number,
-                              autofillHints: const [AutofillHints.oneTimeCode],
-                              decoration: const InputDecoration(
-                                labelText: 'Email code',
+                          if (widget.api != null) ...[
+                            if (onGuest != null &&
+                                (step == _AccountStep.forgot ||
+                                    enteringResetCode ||
+                                    settingPassword))
+                              Text(
+                                title,
+                                style: lettering(20, weight: FontWeight.bold),
+                                textAlign: TextAlign.center,
                               ),
-                              validator: (value) => value!.trim().isEmpty
-                                  ? 'Enter the email code.'
-                                  : null,
-                            ),
-                          if (hasPassword)
-                            TextFormField(
-                              controller: password,
-                              enabled: !busy,
-                              obscureText: true,
-                              autofillHints: [
-                                signingIn
-                                    ? AutofillHints.password
-                                    : AutofillHints.newPassword,
-                              ],
-                              textInputAction: TextInputAction.done,
-                              onFieldSubmitted: (_) => submit(),
-                              decoration: InputDecoration(
-                                labelText: step == _AccountStep.reset
-                                    ? 'New password'
-                                    : 'Password',
+                            if (step == _AccountStep.signUp)
+                              TextFormField(
+                                controller: name,
+                                enabled: !busy,
+                                autofillHints: const [AutofillHints.name],
+                                textInputAction: TextInputAction.next,
+                                decoration: const InputDecoration(
+                                  labelText: 'Name',
+                                ),
+                                validator: (value) => value!.trim().isEmpty
+                                    ? 'Enter your name.'
+                                    : null,
                               ),
-                              validator: (value) => value!.isEmpty
-                                  ? 'Enter your password.'
-                                  : !signingIn && value.length < 8
-                                  ? 'Use at least 8 characters.'
-                                  : null,
+                            if (!enteringResetCode && !settingPassword)
+                              TextFormField(
+                                controller: email,
+                                enabled: !busy && !hasCode,
+                                keyboardType: TextInputType.emailAddress,
+                                autofillHints: const [AutofillHints.email],
+                                textInputAction: TextInputAction.next,
+                                decoration: const InputDecoration(
+                                  labelText: 'Email',
+                                ),
+                                validator: (value) =>
+                                    RegExp(r'^\S+@\S+\.\S+$')
+                                        .hasMatch(value!.trim())
+                                    ? null
+                                    : 'Enter a valid email.',
+                              ),
+                            if (enteringResetCode)
+                              Text(
+                                'Sent a reset code to ${email.text.trim()}.',
+                                textAlign: TextAlign.center,
+                              ),
+                            if (hasCode)
+                              TextFormField(
+                                controller: code,
+                                enabled: !busy,
+                                keyboardType: TextInputType.number,
+                                autofillHints: const [
+                                  AutofillHints.oneTimeCode,
+                                ],
+                                decoration: const InputDecoration(
+                                  labelText: 'Email code',
+                                ),
+                                validator: (value) => value!.trim().isEmpty
+                                    ? 'Enter the email code.'
+                                    : null,
+                                textInputAction: TextInputAction.done,
+                                onFieldSubmitted: (_) => submit(),
+                              ),
+                            if (hasPassword) passwordField(),
+                            if (needsConfirmation) passwordField(confirm: true),
+                            if (feedback case final message?)
+                              Semantics(liveRegion: true, child: Text(message)),
+                            if (errorText case final message?)
+                              Semantics(
+                                liveRegion: true,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: colors.errorContainer,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(10),
+                                    child: Text(
+                                      message,
+                                      style: TextStyle(
+                                        color: colors.onErrorContainer,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            FilledButton(
+                              onPressed: busy ? null : submit,
+                              child: Text(busy ? 'Please wait…' : action),
                             ),
-                          if (feedback case final message?)
-                            Semantics(liveRegion: true, child: Text(message)),
-                          FilledButton(
-                            onPressed: busy ? null : submit,
-                            child: Text(busy ? 'Please wait…' : title),
-                          ),
-                          if (signingIn) ...[
-                            TextButton(
-                              onPressed: busy
-                                  ? null
-                                  : () => changeStep(_AccountStep.signUp),
-                              child: const Text('Create account'),
-                            ),
-                            TextButton(
-                              onPressed: busy
-                                  ? null
-                                  : () {
-                                      password.clear();
-                                      changeStep(_AccountStep.forgot);
-                                    },
-                              child: const Text('Forgot password?'),
-                            ),
-                          ] else ...[
-                            if (step == _AccountStep.verify)
+                            if (signingIn) ...[
                               TextButton(
-                                onPressed: busy ? null : resendCode,
-                                child: const Text('Resend code'),
+                                onPressed: busy
+                                    ? null
+                                    : () => changeStep(_AccountStep.signUp),
+                                child: const Text('Create account'),
                               ),
-                            TextButton(
-                              onPressed: busy
-                                  ? null
-                                  : () => changeStep(_AccountStep.signIn),
-                              child: const Text('Back to sign in'),
+                              TextButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => changeStep(_AccountStep.forgot),
+                                child: const Text('Forgot password?'),
+                              ),
+                            ] else ...[
+                              if (step == _AccountStep.verify ||
+                                  enteringResetCode)
+                                TextButton(
+                                  onPressed: busy || seconds > 0
+                                      ? null
+                                      : resendCode,
+                                  child: Text(
+                                    seconds > 0
+                                        ? 'Resend code in $countdown'
+                                        : 'Resend code',
+                                  ),
+                                ),
+                              if (enteringResetCode)
+                                TextButton(
+                                  onPressed: busy
+                                      ? null
+                                      : () => changeStep(_AccountStep.forgot),
+                                  child: const Text('Change email'),
+                                ),
+                              TextButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => changeStep(_AccountStep.signIn),
+                                child: const Text('Back to sign in'),
+                              ),
+                            ],
+                          ] else
+                            const Text(
+                              'Account sign-in is unavailable in this build.',
+                              textAlign: TextAlign.center,
+                            ),
+                          if (onGuest != null) ...[
+                            const Divider(),
+                            OutlinedButton(
+                              onPressed: busy ? null : onGuest,
+                              child: const Text('Continue as guest'),
                             ),
                           ],
                         ],

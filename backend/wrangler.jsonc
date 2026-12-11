@@ -3,10 +3,14 @@
   "main": "worker.mjs",
   "compatibility_date": "2026-12-09",
   "compatibility_flags": ["nodejs_compat"],
+  "ratelimits": [
+    { "name": "AUTH_IP_LIMIT", "namespace_id": "101", "simple": { "limit": 30, "period": 60 } },
+    { "name": "AUTH_EMAIL_LIMIT", "namespace_id": "102", "simple": { "limit": 8, "period": 60 } }
+  ],
   "assets": {
     "directory": "../build/web",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*"],
+    "run_worker_first": ["/", "/api/*", "/privacy.html", "/delete-account.html"],
     "not_found_handling": "single-page-application"
   }
 }

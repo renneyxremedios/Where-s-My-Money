@@ -1,8 +1,12 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
-typedef AccountUser = ({String id, String email});
+import 'account_client_web.dart'
+    if (dart.library.io) 'account_client_native.dart';
+
+typedef AccountUser = ({String id, String email, bool canDeleteAccount});
 
 class AccountException implements Exception {
   const AccountException(this.status, this.code, this.message);
@@ -17,6 +21,26 @@ class AccountApi {
     : _client = client ?? http.Client(),
       _origin = origin ?? Uri.base;
 
+  static AccountApi? forApp() {
+    if (kIsWeb) return AccountApi();
+    final origin = Uri.tryParse(
+      const String.fromEnvironment('MONEY_ACCOUNT_ORIGIN'),
+    );
+    if (origin == null ||
+        origin.scheme != 'https' ||
+        origin.host.isEmpty ||
+        origin.userInfo.isNotEmpty ||
+        (origin.path.isNotEmpty && origin.path != '/') ||
+        origin.hasQuery ||
+        origin.hasFragment) {
+      return null;
+    }
+    return AccountApi(
+      origin: origin,
+      client: createNativeAccountClient(origin),
+    );
+  }
+
   final http.Client _client;
   final Uri _origin;
 
@@ -28,7 +52,8 @@ class AccountApi {
     Map<String, Object?>? body,
     AccountUser? account,
   }) async {
-    final request = http.Request(method, _origin.resolve('/api/$path'));
+    final request = http.Request(method, _origin.resolve('/api/$path'))
+      ..followRedirects = false;
     if (account != null) request.headers['X-WMM-Account'] = account.id;
     if (body != null) {
       request.headers['Content-Type'] = 'application/json';
@@ -54,7 +79,7 @@ class AccountApi {
         'Account service is unavailable.',
       );
     }
-    if (response.statusCode >= 400) {
+    if (response.statusCode >= 300) {
       throw AccountException(
         response.statusCode,
         result['code'] as String?,
@@ -71,13 +96,26 @@ class AccountApi {
       'id': final String id,
       'email': final String email,
     }) {
-      return (id: id, email: email);
+      return (
+        id: id,
+        email: email,
+        canDeleteAccount: result['canDeleteAccount'] == true,
+      );
     }
     return null;
   }
 
   Future<void> auth(String path, Map<String, Object?> body) async {
     await request('POST', 'auth/$path', body: body);
+  }
+
+  Future<void> deleteAccount(AccountUser user, String password) async {
+    await request(
+      'DELETE',
+      'account',
+      account: user,
+      body: {'password': password},
+    );
   }
 }
 

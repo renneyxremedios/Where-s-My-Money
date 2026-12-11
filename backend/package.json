@@ -4,14 +4,23 @@
   "type": "module",
   "engines": { "node": ">=22" },
   "scripts": {
-    "dev": "node --env-file-if-exists=.env preview.mjs",
-    "migrate": "node --env-file-if-exists=.env migrate.mjs",
-    "test": "node --env-file-if-exists=.env --test",
+    "build:validator": "cd .. && dart run tool/build_ledger_validator.dart",
+    "predev": "npm run build:validator",
+    "dev": "node --env-file-if-exists=../.env.local --env-file-if-exists=../.env --env-file-if-exists=.env preview.mjs",
+    "predev:device-preview": "npm run build:validator",
+    "dev:device-preview": "node --env-file-if-exists=../.env.local --env-file-if-exists=../.env --env-file-if-exists=.env preview.mjs --device-preview",
+    "migrate": "node --env-file-if-exists=../.env.local --env-file-if-exists=../.env --env-file-if-exists=.env migrate.mjs",
+    "pretest": "npm run build:validator",
+    "test": "node --env-file-if-exists=../.env.local --env-file-if-exists=../.env --env-file-if-exists=.env --test",
+    "predeploy": "npm run build:validator",
     "deploy": "wrangler deploy"
   },
   "dependencies": {
-    "@neondatabase/auth": "0.7.0-beta",
+    "@neon/auth": "0.8.2",
     "@neondatabase/serverless": "1.2.2"
+  },
+  "overrides": {
+    "@neon/auth": { "@better-fetch/fetch": "1.3.3" }
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

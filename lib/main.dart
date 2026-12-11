@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
@@ -17,6 +16,7 @@ import 'forms.dart';
 import 'ledger.dart';
 import 'pages.dart';
 import 'planner.dart';
+import 'privacy_page.dart';
 import 'receivables_page.dart';
 import 'storage.dart';
 part 'shell.dart';
@@ -31,7 +31,7 @@ class MoneyApp extends StatefulWidget {
 
 class _MoneyAppState extends State<MoneyApp> with WidgetsBindingObserver {
   final tracker = GlobalKey<_TrackerHomeState>();
-  final accounts = kIsWeb ? AccountApi() : null;
+  final accounts = AccountApi.forApp();
   bool? darkMode;
   bool savingAppearance = false;
   DeviceViewport viewport = DeviceViewport.actual;
@@ -96,11 +96,21 @@ class _MoneyAppState extends State<MoneyApp> with WidgetsBindingObserver {
       }
       return child!;
     },
-    routes: {'/': (_) => TrackerHome(key: tracker, accounts: accounts)},
+    routes: {
+      '/': (_) => TrackerHome(
+        key: tracker,
+        accounts: accounts,
+        requireAccessChoice: true,
+      ),
+    },
     onGenerateInitialRoutes: (_) => [
       MaterialPageRoute<void>(
         settings: const RouteSettings(name: '/'),
-        builder: (_) => TrackerHome(key: tracker, accounts: accounts),
+        builder: (_) => TrackerHome(
+          key: tracker,
+          accounts: accounts,
+          requireAccessChoice: true,
+        ),
       ),
     ],
   );
@@ -112,10 +122,12 @@ class TrackerHome extends StatefulWidget {
     this.read = readLedger,
     this.write = writeLedger,
     this.accounts,
+    this.requireAccessChoice = false,
   });
   final Future<String?> Function() read;
   final Future<bool> Function(String?, String) write;
   final AccountApi? accounts;
+  final bool requireAccessChoice;
   @override
   State<TrackerHome> createState() => _TrackerHomeState();
 }
@@ -137,21 +149,32 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     scheduleClock();
-    unawaited(openLedger());
+    if (widget.requireAccessChoice) {
+      unawaited(restoreAccount());
+    } else {
+      unawaited(enterTracker());
+    }
   }
 
-  Future<void> openLedger() async {
-    if (widget.accounts case final api?) {
-      try {
-        final user = await api.session().timeout(const Duration(seconds: 3));
-        if (!mounted) return;
-        if (user != null) accountLedger = AccountLedger(api, user);
-      } catch (_) {
-        // The guest ledger remains available when the account service is offline.
+  Future<void> restoreAccount() async {
+    final api = widget.accounts;
+    if (api == null) return;
+    final generation = readGeneration;
+    try {
+      final user = await api.session().timeout(const Duration(seconds: 3));
+      if (mounted && opening && generation == readGeneration && user != null) {
+        await enterTracker(AccountLedger(api, user));
       }
+    } catch (_) {
+      // The entry screen stays available when the session cannot be restored.
     }
-    if (!mounted) return;
-    opening = false;
+  }
+
+  Future<void> enterTracker([AccountLedger? cloud]) async {
+    setState(() {
+      opening = false;
+      accountLedger = cloud;
+    });
     await load();
   }
 
@@ -185,6 +208,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   }
 
   void openToday() {
+    if (opening) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
     selectTab(TrackerTab.today);
     setState(() {
@@ -645,9 +669,17 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
       MaterialPageRoute(builder: (_) => AccountPage(api: api)),
     );
     if (user == null || !mounted) return;
-    final cloud = AccountLedger(api, user);
-    switchLedger(cloud);
-    await load();
+    await openAccount(user);
+  }
+
+  Future<void> openAccount(AccountUser user) async {
+    final cloud = AccountLedger(widget.accounts!, user);
+    if (opening) {
+      await enterTracker(cloud);
+    } else {
+      switchLedger(cloud);
+      await load();
+    }
     if (mounted && identical(accountLedger, cloud) && cloud.isEmpty) {
       await importDeviceLedger(automatic: true);
     }
@@ -658,11 +690,88 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     setState(() => accountBusy = true);
     try {
       await widget.accounts!.auth('sign-out', {});
-      if (!mounted) return;
-      switchLedger(null);
-      await load();
+      await leaveAccount();
     } catch (_) {
       notice('Could not sign out. Check your connection and try again.');
+    } finally {
+      if (mounted) setState(() => accountBusy = false);
+    }
+  }
+
+  Future<void> leaveAccount() async {
+    if (!mounted) return;
+    switchLedger(null);
+    if (widget.requireAccessChoice) {
+      setState(() {
+        opening = true;
+        tab = TrackerTab.today;
+      });
+    } else {
+      await load();
+    }
+  }
+
+  Future<void> deleteAccount(AccountUser user) async {
+    if (accountBusy || saving) return;
+    var enteredPassword = '';
+    final password = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          scrollable: true,
+          title: const Text('Delete account?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Permanently delete ${user.email} and its cloud ledger. '
+                'Export a backup first if you want a copy.',
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                decoration: const InputDecoration(
+                  labelText: 'Current password',
+                ),
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                onChanged: (value) => update(() => enteredPassword = value),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+              onPressed: enteredPassword.isEmpty
+                  ? null
+                  : () => Navigator.pop(dialogContext, enteredPassword),
+              child: const Text('Delete account'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || password == null || accountLedger?.user.id != user.id) {
+      return;
+    }
+    setState(() => accountBusy = true);
+    try {
+      await widget.accounts!.deleteAccount(user, password);
+      await leaveAccount();
+      notice('Your account and cloud ledger were deleted.');
+    } on AccountException catch (error) {
+      notice(error.message);
+    } catch (_) {
+      notice(
+        'Could not confirm account deletion. Check your connection and sign in again.',
+      );
     } finally {
       if (mounted) setState(() => accountBusy = false);
     }
@@ -673,16 +782,35 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
       final device = await widget.read();
       if (!mounted) return;
       if (device == null) {
-        if (!automatic) notice('There are no guest records on this device.');
+        if (!automatic) {
+          await showDialog<void>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('No guest records to copy'),
+              content: const Text(
+                'This option copies a guest ledger from this device into your account. There are no saved guest records on this device.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
+          );
+        }
         return;
       }
-      await importAccountLedger(Ledger.decode(device));
+      await importAccountLedger(Ledger.decode(device), fromDevice: true);
     } catch (_) {
       if (!automatic) notice('Could not open the guest ledger on this device.');
     }
   }
 
-  Future<void> importAccountLedger(Ledger imported) async {
+  Future<void> importAccountLedger(
+    Ledger imported, {
+    bool fromDevice = false,
+  }) async {
     final cloud = accountLedger;
     if (cloud == null || saving || accountBusy) return;
     if (!cloud.isEmpty) {
@@ -693,9 +821,13 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     }
     final accepted = await confirm(
       context,
-      'Save records to your account?',
-      'Copy your expenses and loans (${imported.entries.length}), money entries (${imported.additions.length + imported.income.length}), and plans (${imported.schedules.length}) to ${cloud.user.email}. The copy includes your balance and ${imported.currency.code} currency.',
-      'Save to account',
+      fromDevice
+          ? 'Copy guest records to your account?'
+          : 'Import this backup?',
+      fromDevice
+          ? 'Copy your balance, transactions, loans, and plans from this device to ${cloud.user.email}. You can access the copy when you sign in on another device. Your original guest records stay on this device.'
+          : 'Copy the balance, transactions, loans, and plans from this backup to ${cloud.user.email}. You can access the copy when you sign in on another device.',
+      fromDevice ? 'Copy to account' : 'Import backup',
     );
     if (!accepted || !mounted || !identical(cloud, accountLedger)) return;
     setState(() => accountBusy = true);
@@ -735,8 +867,20 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
             if (cloud.isEmpty)
               ListTile(
                 leading: const Icon(Icons.cloud_upload_outlined),
-                title: const Text('Save device records to account'),
+                title: const Text('Copy guest records to account'),
                 onTap: available ? importDeviceLedger : null,
+              ),
+            if (cloud.user.canDeleteAccount)
+              ListTile(
+                leading: Icon(
+                  Icons.delete_outline,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                title: const Text('Delete account'),
+                subtitle: const Text('Remove your account and cloud ledger'),
+                onTap: accountBusy || saving
+                    ? null
+                    : () => deleteAccount(cloud.user),
               ),
           ] else
             ListTile(
@@ -760,6 +904,13 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
           subtitle: const Text('View past transactions'),
           trailing: const Icon(Icons.chevron_right),
           onTap: available ? readOnlyHistory : null,
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(Icons.privacy_tip_outlined),
+          title: const Text('Privacy policy'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => openPrivacyPolicy(context),
         ),
       ],
     ),
@@ -875,7 +1026,9 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
               ListTile(
                 leading: const Icon(Icons.file_download_outlined),
                 title: const Text('Export backup'),
-                subtitle: const Text('Save your ledger and plans to a file'),
+                subtitle: const Text(
+                  'Save a readable JSON file. Keep it private.',
+                ),
                 onTap: () => Navigator.pop(context, 'export'),
               ),
               ListTile(
@@ -971,6 +1124,13 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    if (opening) {
+      return AccountPage(
+        api: widget.accounts,
+        onSignedIn: openAccount,
+        onGuest: () => enterTracker(),
+      );
+    }
     final data = ledger;
     final available = data != null && !loadError && !saving && !accountBusy;
     Widget page;

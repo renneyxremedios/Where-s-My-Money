@@ -1,7 +1,20 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+val storeRelease = providers.gradleProperty("moneyStoreRelease").orNull == "true"
+val storeKeys = Properties()
+if (storeRelease) {
+    val keysFile = rootProject.file("key.properties")
+    require(keysFile.isFile) { "A store release requires android/key.properties." }
+    keysFile.inputStream().use { storeKeys.load(it) }
+    for (key in listOf("storeFile", "storePassword", "keyAlias", "keyPassword")) {
+        require(!storeKeys.getProperty(key).isNullOrBlank()) { "Missing $key in android/key.properties." }
+    }
 }
 
 android {
@@ -28,10 +41,21 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (storeRelease) {
+            create("production") {
+                storeFile = rootProject.file(storeKeys.getProperty("storeFile"))
+                storePassword = storeKeys.getProperty("storePassword")
+                keyAlias = storeKeys.getProperty("keyAlias")
+                keyPassword = storeKeys.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             // Personal sideloads can use the local debug key.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (storeRelease) "production" else "debug")
         }
     }
 }

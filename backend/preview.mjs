@@ -3,8 +3,23 @@ import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { handleApi } from './worker.mjs';
 
-const port = Number(process.env.PORT || 8774);
+const devicePreview = process.argv.includes('--device-preview');
+const port = Number(process.env.PORT || (devicePreview ? 8775 : 8774));
 const origin = `http://127.0.0.1:${port}`;
+const webRoot = new URL(devicePreview ? '../build/web-device-preview/' : '../build/web/', import.meta.url);
+const headers = Object.fromEntries(
+  (await readFile(new URL('../web/_headers', import.meta.url), 'utf8')).split(/\r?\n/)
+    .filter((line) => /^\s+[^:]+:/.test(line))
+    .map((line) => {
+      const colon = line.indexOf(':');
+      return [line.slice(0, colon).trim(), line.slice(colon + 1).trim()];
+    }),
+);
+const env = {
+  ...process.env,
+  AUTH_IP_LIMIT: previewLimit(30),
+  AUTH_EMAIL_LIMIT: previewLimit(8),
+};
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'application/javascript',
   '.json': 'application/json', '.wasm': 'application/wasm', '.css': 'text/css',
@@ -14,7 +29,7 @@ const types = {
 
 async function serve(request) {
   const { pathname } = new URL(request.url);
-  if (pathname.startsWith('/api/')) return handleApi(request, process.env);
+  if (pathname.startsWith('/api/')) return handleApi(request, env);
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
   const segments = pathname.split('/').filter(Boolean).map(decodeURIComponent);
   if (segments.some((part) => part === '.' || part === '..' || /[/\\:\0]/.test(part))) {
@@ -23,14 +38,31 @@ async function serve(request) {
   const ext = extname(segments.at(-1) || '');
   const relative = ext ? segments.map(encodeURIComponent).join('/') : 'index.html';
   try {
-    const file = await readFile(new URL(`../build/web/${relative}`, import.meta.url));
+    const file = await readFile(new URL(relative, webRoot));
     return new Response(request.method === 'HEAD' ? null : file, {
-      headers: { 'Content-Type': types[ext || '.html'] || 'application/octet-stream', 'Cache-Control': 'no-cache' },
+      headers: { ...headers, 'Content-Type': types[ext || '.html'] || 'application/octet-stream', 'Cache-Control': 'no-cache' },
     });
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
     return new Response(null, { status: 404 });
   }
+}
+
+function previewLimit(limit) {
+  const counts = new Map();
+  let window = 0;
+  return {
+    limit({ key }) {
+      const current = Math.floor(Date.now() / 60000);
+      if (current !== window) {
+        counts.clear();
+        window = current;
+      }
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      return { success: count <= limit };
+    },
+  };
 }
 
 createServer(async (incoming, outgoing) => {
