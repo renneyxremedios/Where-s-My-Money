@@ -1,5 +1,3 @@
-import 'dart:ui' show PointerDeviceKind;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
@@ -138,93 +136,171 @@ class ExpenseRows extends StatelessWidget {
   }
 }
 
-class QuickAdd extends StatelessWidget {
+class QuickAdd extends StatefulWidget {
   const QuickAdd({
     super.key,
     required this.add,
     required this.custom,
+    required this.receivable,
     required this.categories,
   });
   final ValueChanged<Category> add;
-  final VoidCallback custom;
+  final VoidCallback custom, receivable;
   final List<Category> categories;
 
-  Widget categoryButton(Category category, String label, VoidCallback onTap) =>
-      InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-          child: Column(
-            children: [
-              CategoryIcon(category, size: 45),
-              const SizedBox(height: 7),
-              Text(
-                label,
-                style: lettering(12),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-              ),
-            ],
+  @override
+  State<QuickAdd> createState() => _QuickAddState();
+}
+
+class _QuickAddState extends State<QuickAdd> {
+  bool showCustomCategories = false;
+
+  Widget categoryButton(Category category, VoidCallback onTap) => InkWell(
+    onTap: onTap,
+    borderRadius: BorderRadius.circular(12),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        children: [
+          CategoryIcon(category, size: 45),
+          const SizedBox(height: 7),
+          Text(
+            category.label,
+            style: lettering(12),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
           ),
-        ),
-      );
+        ],
+      ),
+    ),
+  );
 
   @override
-  Widget build(BuildContext context) => Panel(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('Quick add', style: lettering(17, weight: FontWeight.bold)),
-        const SizedBox(height: 14),
-        LayoutBuilder(
-          builder: (context, bounds) {
-            final buttonWidth = bounds.maxWidth / 4;
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+  Widget build(BuildContext context) {
+    final customCategories = widget.categories.where((c) => c.isCustom);
+    final colors = Theme.of(context).colorScheme;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
+    return Panel(
+      padding: 0,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: ScrollConfiguration(
-                    behavior: ScrollConfiguration.of(context).copyWith(
-                      dragDevices: {
-                        ...ScrollConfiguration.of(context).dragDevices,
-                        PointerDeviceKind.mouse,
-                      },
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Quick add',
+                        style: lettering(17, weight: FontWeight.bold),
+                      ),
                     ),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      physics: const ClampingScrollPhysics(),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (final category in categories.where(
-                            (c) => c != Category.other,
-                          ))
-                            SizedBox(
-                              width: buttonWidth,
-                              child: categoryButton(
-                                category,
-                                category.label,
-                                () => add(category),
-                              ),
-                            ),
-                        ],
+                    Tooltip(
+                      message: 'Add custom category',
+                      child: FilledButton(
+                        onPressed: widget.custom,
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(60, 36),
+                          padding: EdgeInsets.zero,
+                        ),
+                        child: const Icon(Icons.add, size: 20),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final category in Category.values)
+                      if (category != Category.other)
+                        Expanded(
+                          child: categoryButton(
+                            category,
+                            () => widget.add(category),
+                          ),
+                        ),
+                    Expanded(
+                      child: categoryButton(
+                        Category.receivables,
+                        widget.receivable,
+                      ),
+                    ),
+                  ],
+                ),
+                AnimatedSize(
+                  duration: duration,
+                  alignment: Alignment.topCenter,
+                  child: !showCustomCategories
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: customCategories.isEmpty
+                              ? const Text(
+                                  'No custom categories yet.',
+                                  textAlign: TextAlign.center,
+                                )
+                              : Wrap(
+                                  spacing: 4,
+                                  runSpacing: 8,
+                                  children: [
+                                    for (final category in customCategories)
+                                      SizedBox(
+                                        width: 84,
+                                        child: categoryButton(
+                                          category,
+                                          () => widget.add(category),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                        ),
+                ),
+              ],
+            ),
+          ),
+          Semantics(
+            button: true,
+            expanded: showCustomCategories,
+            child: Tooltip(
+              message: showCustomCategories
+                  ? 'Hide custom categories'
+                  : 'Show custom categories',
+              child: InkWell(
+                borderRadius: const BorderRadius.vertical(
+                  bottom: Radius.circular(20),
+                ),
+                hoverColor: colors.primary.withValues(alpha: .08),
+                onTap: () => setState(() {
+                  showCustomCategories = !showCustomCategories;
+                }),
+                child: SizedBox(
+                  height: 36,
+                  child: Center(
+                    child: AnimatedRotation(
+                      turns: showCustomCategories ? .5 : 0,
+                      duration: duration,
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: colors.primary,
+                        size: 18,
                       ),
                     ),
                   ),
                 ),
-                SizedBox(
-                  width: buttonWidth,
-                  child: categoryButton(Category.other, 'Custom', custom),
-                ),
-              ],
-            );
-          },
-        ),
-      ],
-    ),
-  );
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class TodayPage extends StatelessWidget {
@@ -238,10 +314,11 @@ class TodayPage extends StatelessWidget {
     required this.edit,
     required this.history,
     required this.custom,
+    required this.receivable,
   });
   final Ledger ledger;
   final DateTime day;
-  final VoidCallback funds, moneyBreakdown, history, custom;
+  final VoidCallback funds, moneyBreakdown, history, custom, receivable;
   final ValueChanged<Category> add;
   final ValueChanged<Expense> edit;
   @override
@@ -256,6 +333,7 @@ class TodayPage extends StatelessWidget {
         quick = QuickAdd(
           add: add,
           custom: custom,
+          receivable: receivable,
           categories: ledger.categories,
         );
     final activity = Panel(
@@ -317,13 +395,14 @@ class LedgerPage extends StatefulWidget {
     this.edit,
     this.editCredit,
     this.addPerson,
+    this.addCustomCategory,
     this.openPerson,
   });
   final Ledger ledger;
   final ValueChanged<Category?>? onFilterChanged;
   final void Function(Expense expense, Category? filter)? edit;
   final void Function(IncomeCredit credit, Category? filter)? editCredit;
-  final VoidCallback? addPerson;
+  final VoidCallback? addPerson, addCustomCategory;
   final ValueChanged<ReceivablePerson>? openPerson;
   @override
   State<LedgerPage> createState() => _LedgerPageState();
@@ -344,14 +423,26 @@ class _LedgerPageState extends State<LedgerPage> {
   Widget filterControls(Ledger ledger) => LayoutBuilder(
     builder: (context, bounds) {
       final colors = Theme.of(context).colorScheme;
-      final scaledWidth =
-          bounds.maxWidth * (14 / MediaQuery.textScalerOf(context).scale(14));
+      final showsReceivables = filter == Category.receivables;
+      final add = showsReceivables
+          ? widget.addPerson
+          : widget.addCustomCategory;
+      final textScaler = MediaQuery.textScalerOf(context);
+      final scaledWidth = bounds.maxWidth * (14 / textScaler.scale(14));
+      final compactActionRow = add != null && scaledWidth < 430;
+      final actionTextScale = textScaler.scale(13) / 13;
+      final actionWidth = (90 * actionTextScale).clamp(
+        0.0,
+        bounds.maxWidth * .48,
+      );
       final categoryCount = scaledWidth >= 620
           ? 3
           : scaledWidth >= 430
           ? 1
           : 0;
-      final categories = ledger.categories;
+      final categories = ledger.categories.where(
+        (category) => widget.edit == null || category != Category.other,
+      );
       final visible = [
         null,
         Category.receivables,
@@ -379,9 +470,12 @@ class _LedgerPageState extends State<LedgerPage> {
                 children: [
                   for (final category in visible)
                     Padding(
-                      padding: const EdgeInsets.only(right: 6),
+                      padding: EdgeInsets.only(right: compactActionRow ? 4 : 6),
                       child: ChoiceChip(
                         label: Text(category?.label ?? 'All'),
+                        labelPadding: compactActionRow
+                            ? const EdgeInsets.symmetric(horizontal: 4)
+                            : null,
                         selected: !moneyOnly && filter == category,
                         showCheckmark: false,
                         onSelected: (_) => setFilter(category),
@@ -464,6 +558,21 @@ class _LedgerPageState extends State<LedgerPage> {
               ),
             ),
           ),
+          if (add != null) ...[
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: add,
+              style: FilledButton.styleFrom(
+                fixedSize: Size(actionWidth, 32 * actionTextScale),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                textStyle: lettering(13, weight: FontWeight.w400),
+              ),
+              child: Text(
+                showsReceivables ? 'Add account' : 'Custom',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
         ],
       );
     },
@@ -478,11 +587,7 @@ class _LedgerPageState extends State<LedgerPage> {
         children: [
           filterControls(ledger),
           const SizedBox(height: 16),
-          ReceivablesPanel(
-            ledger: ledger,
-            addPerson: widget.addPerson,
-            openPerson: widget.openPerson!,
-          ),
+          ReceivablesPanel(ledger: ledger, openPerson: widget.openPerson!),
         ],
       );
     }

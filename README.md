@@ -1,6 +1,6 @@
 # Where's My Money?
 
-A personal expense tracker built with Flutter for iPhone, Android, Windows, and the web. The iPhone Home Screen widget shows available money and today's spending. The medium size also lists the latest three purchases. All entries are stored on the device.
+A personal expense tracker built with Flutter for iPhone, Android, Windows, and the web. The iPhone Home Screen widget shows available money and today's spending. The medium size also lists the latest three purchases. Guest ledgers stay on the device, and web account ledgers are saved in Neon Postgres.
 
 In **Settings → Currency**, choose the currency for the whole ledger. New ledgers start in Philippine pesos (PHP). Changing the currency applies it to existing amounts at their face value. For example, ₱100 becomes US$100. Your backup saves the selected currency alongside your entries.
 
@@ -25,6 +25,8 @@ The native app and its WidgetKit extension are in the `ios` directory. A signed 
 ## Use the web version on iPhone
 
 The Flutter web release supports offline tracking and JSON backup/restore. Native Home Screen widgets come with the signed iPhone app. The web and native apps each have a local ledger. Use **Settings → Export backup** and **Restore backup** to move between them.
+
+The hosted web app also supports account sign-in. Use **Me → Sign in or create an account**. An empty account can copy its browser's guest records or import a JSON backup from **Me → Settings**. Sign in from another browser to open the same account ledger. [Neon and hosting setup](backend/README.md)
 
 From this project on Windows, with Flutter 3.50.1 available, run these commands in PowerShell.
 

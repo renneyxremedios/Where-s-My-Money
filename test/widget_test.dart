@@ -11,79 +11,22 @@ import 'package:wheres_my_money/main.dart';
 import 'package:wheres_my_money/ledger.dart';
 import 'package:wheres_my_money/receivables_page.dart';
 
-Future<void> finishStartup(WidgetTester tester) async {
-  await tester.pumpAndSettle();
-  await tester.pump(const Duration(seconds: 1));
+Future<void> openTracker(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
 void main() {
-  testWidgets('Bounce twice, hold for one second, then fade into the app', (
+  testWidgets('Opens the tracker as soon as the saved ledger is ready', (
     tester,
   ) async {
-    final startup = Completer<String?>();
-    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
-    await tester.runAsync(
-      () => precacheImage(
-        BrandIcon.image,
-        tester.element(find.byType(SizedBox).first),
-      ),
-    );
+    final saved = Completer<String?>();
     await tester.pumpWidget(
-      MaterialApp(home: TrackerHome(read: () => startup.future)),
+      MaterialApp(home: TrackerHome(read: () => saved.future)),
     );
+    expect(find.textContaining('Loading'), findsNothing);
+    saved.complete(null);
     await tester.pump();
-
-    final screen = find.byType(StartupScreen);
-    final logo = find.byType(BrandIcon);
-    final first = find.text("Where's");
-    final last = find.text('Money?');
-    expect(screen, findsOneWidget);
-    expect(logo, findsOneWidget);
-    expect(first, findsOneWidget);
-    expect(
-      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
-      Colors.white,
-    );
-    expect(tester.getTopRight(logo).dx, lessThan(tester.getTopLeft(first).dx));
-    final baseline = tester.getCenter(logo).dy;
-    expect(tester.getCenter(first).dy, closeTo(baseline, .1));
-    expect(find.text('Today'), findsNothing);
-
-    startup.complete(null);
-    await tester.pump(const Duration(milliseconds: 140));
-    expect(tester.getCenter(first).dy, lessThan(baseline));
-    expect(tester.getCenter(last).dy, closeTo(baseline, .1));
-    expect(find.text('Today'), findsNothing);
-    await tester.pump(const Duration(milliseconds: 280));
-    expect(tester.getCenter(first).dy, closeTo(baseline, .1));
-    await tester.pump(const Duration(milliseconds: 140));
-    expect(tester.getCenter(first).dy, lessThan(baseline));
-    await tester.pump(const Duration(milliseconds: 480));
-    expect(tester.getCenter(first).dy, closeTo(baseline, .1));
-    expect(tester.getCenter(last).dy, closeTo(baseline, .1));
-    await tester.pumpAndSettle(const Duration(milliseconds: 1));
-    await tester.pump(const Duration(milliseconds: 999));
-    expect(screen, findsOneWidget);
-    expect(find.text('Today'), findsNothing);
-    await tester.pump(const Duration(milliseconds: 1));
-    expect(screen, findsOneWidget);
-    expect(find.text('Today'), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 110));
-    final opacity = tester
-        .widget<FadeTransition>(
-          find
-              .ancestor(of: screen, matching: find.byType(FadeTransition))
-              .first,
-        )
-        .opacity
-        .value;
-    expect(opacity, inExclusiveRange(0.0, 1.0));
-    await tester.pumpAndSettle();
-    expect(screen, findsNothing);
-    expect(first, findsNothing);
-    expect(logo, findsOneWidget);
-    expect(find.text('Today'), findsOneWidget);
+    expect(find.text('Quick add'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -114,7 +57,7 @@ void main() {
         home: TrackerHome(read: () async => ledger.encode()),
       ),
     );
-    await finishStartup(tester);
+    await openTracker(tester);
 
     final scrollable = find.byWidgetPredicate(
       (widget) =>
@@ -179,7 +122,7 @@ void main() {
         ),
       ),
     );
-    await finishStartup(tester);
+    await openTracker(tester);
     await tester.tap(find.text('Add money'));
     await tester.pumpAndSettle();
     expect(
@@ -212,7 +155,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(Ledger.decode(data!).additions.single.moneyType, 'Travel wallet');
     await tester.tap(find.text('Money breakdown'));
+    await tester.pump();
+    final topSlide = find
+        .ancestor(
+          of: find.text('Total money added by type'),
+          matching: find.byType(SlideTransition),
+        )
+        .first;
+    expect(
+      tester.widget<SlideTransition>(topSlide).position.value.dy,
+      lessThan(0),
+    );
     await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('Total money added by type')).dy,
+      lessThan(110),
+    );
     expect(find.text('Cash'), findsOneWidget);
     expect(find.text('Travel wallet'), findsOneWidget);
     expect(find.text('₱25'), findsOneWidget);
@@ -308,7 +266,7 @@ void main() {
         ),
       ),
     );
-    await finishStartup(tester);
+    await openTracker(tester);
 
     Future<void> tap(Finder target) async {
       await tester.ensureVisible(target);
@@ -321,6 +279,20 @@ void main() {
     expect(find.text('Spending trend'), findsOneWidget);
     await tap(find.text('Ledger'));
     expect(find.text('Add expense'), findsNothing);
+    await tap(find.widgetWithText(FilledButton, 'Custom'));
+    final dialog = find.byType(AlertDialog);
+    final categoryName = find
+        .descendant(of: dialog, matching: find.byType(TextFormField))
+        .first;
+    await tester.enterText(categoryName, 'Books');
+    await tap(find.text('Save category'));
+    expect(find.byType(EntryForm), findsNothing);
+    expect(Ledger.decode(data!).customCategories.single.label, 'Books');
+    await tap(find.byTooltip('More categories'));
+    expect(find.text('Other'), findsNothing);
+    expect(find.text('Books'), findsOneWidget);
+    await tester.tapAt(const Offset(30, 650));
+    await tester.pumpAndSettle();
     expect(
       tester.getTopLeft(find.text('Receivables')).dy,
       lessThan(tester.getTopLeft(find.text('Cash In')).dy),
@@ -343,8 +315,7 @@ void main() {
     }
 
     verifyFieldOrder('Time');
-    await tap(find.descendant(of: form, matching: find.text('Other')));
-    final dialog = find.byType(AlertDialog);
+    await tap(find.descendant(of: form, matching: find.text('Custom')));
     expect(find.text('Custom category'), findsOneWidget);
     await tester.enterText(
       find.descendant(of: dialog, matching: find.byType(TextFormField)).first,
@@ -358,10 +329,15 @@ void main() {
 
     await tap(find.text('Cash In'));
     verifyFieldOrder('Time');
+    await tap(find.descendant(of: form, matching: find.text('Custom')));
+    expect(find.text('Custom category'), findsOneWidget);
+    await tester.enterText(categoryName, 'Refunds');
+    await tap(find.text('Save category'));
     await tester.enterText(amount, '10');
     await tester.enterText(note, 'Refund');
     await tap(find.text('Save Cash In'));
     expect(Ledger.decode(data!).additions.single.title, 'Refund');
+    expect(Ledger.decode(data!).additions.single.category?.label, 'Refunds');
     expect(Ledger.decode(data!).balance, 8500);
     await tap(find.text('Refund'));
     expect(
@@ -384,8 +360,166 @@ void main() {
     expect(updated.additions.first.category, Category.food);
     expect(updated.balance, 9000);
     expect(updated.entries, hasLength(1));
+
+    final showCategories = find.byTooltip('Show custom categories');
+    final hideCategories = find.byTooltip('Hide custom categories');
+    final quickAddPanel = find.ancestor(
+      of: showCategories,
+      matching: find.byType(Panel),
+    );
+    final arrowBounds = tester.getRect(showCategories);
+    final panelBounds = tester.getRect(quickAddPanel).deflate(1);
+    expect(arrowBounds.left, panelBounds.left);
+    expect(arrowBounds.right, panelBounds.right);
+    expect(arrowBounds.bottom, panelBounds.bottom);
+    final receivableIcon = find.byWidgetPredicate(
+      (widget) =>
+          widget is CategoryIcon && widget.category == Category.receivables,
+    );
+    final addCategory = find.byTooltip('Add custom category');
+    expect(
+      tester.getTopLeft(receivableIcon).dy -
+          tester.getBottomLeft(addCategory).dy,
+      greaterThanOrEqualTo(10),
+    );
+    final collapsedArrowY = tester.getCenter(showCategories).dy;
+    expect(find.text('Books'), findsNothing);
+    await tester.tapAt(Offset(arrowBounds.right - 4, collapsedArrowY));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(hideCategories).dy, greaterThan(collapsedArrowY));
+    expect(
+      tester.getTopLeft(hideCategories).dy,
+      greaterThan(tester.getBottomLeft(find.text('Books')).dy),
+    );
+    await tap(find.text('Books'));
+    expect(
+      find.descendant(of: form, matching: find.text('Books')),
+      findsOneWidget,
+    );
+    await tap(find.byTooltip('Close'));
+    await tap(hideCategories);
+    expect(find.text('Books'), findsNothing);
+    await tap(addCategory);
+    await tester.enterText(categoryName, 'Travel');
+    await tap(find.text('Save category'));
+    expect(
+      find.descendant(of: form, matching: find.text('Travel')),
+      findsOneWidget,
+    );
+    expect(
+      Ledger.decode(data!).customCategories.any((c) => c.label == 'Travel'),
+      isTrue,
+    );
+    await tap(find.byTooltip('Close'));
+    expect(find.text('Travel'), findsNothing);
+    await tap(showCategories);
+    expect(find.text('Travel'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'Receivables Quick add creates loans and repays a selected loan',
+    (tester) async {
+      String? data = const Ledger()
+          .withReceivablePerson(ReceivablePerson('sam', Category.custom('Sam')))
+          .encode();
+      var writes = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TrackerHome(
+            read: () async => data,
+            write: (_, next) async {
+              writes++;
+              data = next;
+              return true;
+            },
+          ),
+        ),
+      );
+      await openTracker(tester);
+
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      final quickAdd = find.widgetWithText(InkWell, 'Receivables');
+      expect(find.widgetWithText(OutlinedButton, 'Receivables'), findsNothing);
+      final amount = find.byKey(const Key('amount'));
+      final name = find.widgetWithText(TextField, 'Person');
+      final note = find.byKey(const Key('note'));
+      final save = find.text('Save receivable');
+      await tap(quickAdd);
+      expect(
+        tester.getTopLeft(name).dy,
+        greaterThan(tester.getBottomLeft(find.text('Cash Out')).dy),
+      );
+      expect(
+        tester.getTopLeft(name).dy,
+        lessThan(tester.getTopLeft(amount).dy),
+      );
+      await tester.enterText(amount, '15.50');
+      await tap(save);
+      expect(find.text('Enter a name up to 40 characters.'), findsOneWidget);
+      expect(writes, 0);
+      await tester.enterText(name, 'Alex');
+      await tester.enterText(note, 'Lunch');
+      await tap(save);
+      final first = Ledger.decode(data!);
+      final person = first.receivablePeople.singleWhere(
+        (person) => person.name == 'Alex',
+      );
+      expect(person.name, 'Alex');
+      expect(first.loansFor(person.id).single.expense.note, 'Lunch');
+      expect(first.balance, -1550);
+      expect(first.on(DateTime.now()), isEmpty);
+      expect(writes, 1);
+
+      await tap(quickAdd);
+      await tester.enterText(amount, '5');
+      final people = find.byKey(const Key('receivable-person'));
+      await tap(people);
+      expect(find.text('Sam'), findsOneWidget);
+      await tap(find.text('Alex'));
+      expect(tester.widget<TextField>(name).controller!.text, 'Alex');
+      await tap(save);
+      final second = Ledger.decode(data!);
+      expect(second.receivablePeople, hasLength(2));
+      expect(second.loansFor(person.id), hasLength(2));
+      expect(second.entries.first.note, isEmpty);
+      expect(second.balance, -2050);
+      expect(writes, 2);
+
+      await tap(quickAdd);
+      await tap(find.text('Cash In'));
+      expect(name, findsOneWidget);
+      await tap(people);
+      await tap(find.text('Sam'));
+      expect(find.text('No outstanding loans'), findsOneWidget);
+      await tester.enterText(name, 'alex');
+      await tester.pumpAndSettle();
+      await tap(find.byKey(const Key('receivable-loan')));
+      await tap(find.textContaining('Loan 2 ·').last);
+      await tester.enterText(amount, '6');
+      await tap(find.text('Save repayment'));
+      expect(
+        find.text('Repayments exceed the amount lent for this loan.'),
+        findsOneWidget,
+      );
+      expect(writes, 2);
+      await tester.enterText(amount, '2');
+      await tap(find.text('Save repayment'));
+      final third = Ledger.decode(data!);
+      expect(third.loansFor(person.id).map((loan) => loan.remaining), [
+        1550,
+        300,
+      ]);
+      expect(third.balance, -1850);
+      expect(writes, 3);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('Receivables profiles show unpaid, partial, and paid loans', (
     tester,
@@ -408,7 +542,7 @@ void main() {
         ),
       ),
     );
-    await finishStartup(tester);
+    await openTracker(tester);
 
     Future<void> tap(Finder target) async {
       await tester.ensureVisible(target);
@@ -433,13 +567,22 @@ void main() {
     expect(find.text('Food'), findsOneWidget);
     expect(find.text('Transport'), findsOneWidget);
     expect(find.text('Shopping'), findsOneWidget);
-    expect(
-      tester.getTopLeft(find.text('Other')).dy,
-      greaterThan(tester.getTopLeft(find.text('Books')).dy),
-    );
+    expect(find.text('Other'), findsNothing);
     await tap(find.text('Books'));
     await tap(find.text('Receivables'));
-    await tap(find.widgetWithText(FilledButton, 'Add account'));
+    expect(find.widgetWithText(FilledButton, 'Custom'), findsNothing);
+    final addAccount = find.widgetWithText(FilledButton, 'Add account');
+    expect(
+      tester.getCenter(addAccount).dy,
+      closeTo(tester.getCenter(more).dy, 1),
+    );
+    final addAccountSize = tester.getSize(addAccount);
+    await tap(find.text('All'));
+    final custom = find.widgetWithText(FilledButton, 'Custom');
+    expect(tester.getSize(custom), addAccountSize);
+    expect(addAccount, findsNothing);
+    await tap(find.text('Receivables'));
+    await tap(addAccount);
     await tester.enterText(find.byType(TextFormField).first, 'Alex');
     await tap(find.byTooltip('Pets'));
     await tap(find.text('Save account'));
@@ -782,7 +925,7 @@ void main() {
         ),
       ),
     );
-    await finishStartup(tester);
+    await openTracker(tester);
     await tester.tap(find.text('Set starting balance'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('amount')), '1000');
@@ -898,7 +1041,7 @@ void main() {
         ),
       ),
     );
-    await finishStartup(tester);
+    await openTracker(tester);
 
     Future<void> tapText(String text) async {
       final target = find.text(text).last;
@@ -986,11 +1129,11 @@ void main() {
         ),
       );
       await tester.pumpWidget(app);
-      await finishStartup(tester);
+      await openTracker(tester);
       expect(find.text('₱1,600'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(app);
-      await finishStartup(tester);
+      await openTracker(tester);
       expect(find.text('₱1,600'), findsOneWidget);
       expect(attemptedWrites, 1);
       expect(Ledger.decode(data).income, hasLength(1));

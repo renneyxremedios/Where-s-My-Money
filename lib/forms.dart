@@ -57,6 +57,7 @@ class CurrencyPicker extends StatelessWidget {
 }
 
 typedef MoneyAddition = ({int amount, String moneyType});
+typedef QuickReceivable = ({Expense loan, ReceivablePerson newPerson});
 
 class EntryForm extends StatefulWidget {
   const EntryForm({
@@ -98,7 +99,14 @@ class EntryForm extends StatefulWidget {
 class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
   final noteFocus = FocusNode();
   final placeFocus = FocusNode();
+  final nameFocus = FocusNode();
+  final amountFocus = FocusNode();
+  final personName = TextEditingController();
   final amountDisplay = GlobalKey();
+  bool get quickReceivable =>
+      widget.quick && widget.initialCategory == Category.receivables;
+  bool get enterReceivableName =>
+      quickReceivable && isCashOut && personId == null;
   late bool keypadOpen = useFullScreenEntry;
   late final amount = TextEditingController(
     text: widget.credit != null
@@ -164,6 +172,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
       WidgetsBinding.instance.addObserver(this);
       noteFocus.addListener(hideKeypadForText);
       placeFocus.addListener(hideKeypadForText);
+      nameFocus.addListener(hideKeypadForText);
     }
   }
 
@@ -171,7 +180,11 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
   void didChangeMetrics() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final focus = placeFocus.hasFocus ? placeFocus : noteFocus;
+      final focus = nameFocus.hasFocus
+          ? nameFocus
+          : placeFocus.hasFocus
+          ? placeFocus
+          : noteFocus;
       if (!focus.hasFocus) return;
       final field = focus.context;
       if (field != null) Scrollable.ensureVisible(field, alignment: 0.25);
@@ -179,7 +192,8 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
   }
 
   void hideKeypadForText() {
-    if ((noteFocus.hasFocus || placeFocus.hasFocus) && keypadOpen) {
+    if ((noteFocus.hasFocus || placeFocus.hasFocus || nameFocus.hasFocus) &&
+        keypadOpen) {
       setState(() => keypadOpen = false);
       didChangeMetrics();
     }
@@ -190,6 +204,9 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
     if (useFullScreenEntry) WidgetsBinding.instance.removeObserver(this);
     noteFocus.dispose();
     placeFocus.dispose();
+    nameFocus.dispose();
+    amountFocus.dispose();
+    personName.dispose();
     placeName.dispose();
     amount.dispose();
     note.dispose();
@@ -199,6 +216,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
   void openKeypad() {
     noteFocus.unfocus();
     placeFocus.unfocus();
+    nameFocus.unfocus();
     setState(() => keypadOpen = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final display = amountDisplay.currentContext;
@@ -264,9 +282,17 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
       Navigator.pop(context, (amount: cents, moneyType: moneyType));
       return;
     }
+    if (enterReceivableName) {
+      saveQuickReceivable(cents);
+      return;
+    }
     final isReceivable = category == Category.receivables;
     if (isReceivable && personId == null) {
-      setState(() => personError = 'Choose a person.');
+      setState(
+        () => personError = quickReceivable
+            ? 'Choose a saved person.'
+            : 'Choose a person.',
+      );
       return;
     }
     if (isReceivable && !isCashOut && loanSelection == null) {
@@ -322,6 +348,37 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
     );
   }
 
+  void saveQuickReceivable(int cents) {
+    final name = personName.text.trim();
+    if (name.isEmpty || name.length > 40) {
+      setState(() => personError = 'Enter a name up to 40 characters.');
+      nameFocus.requestFocus();
+      return;
+    }
+    if (matchingPeople(name).isNotEmpty) {
+      setState(() => personError = 'Choose a saved person from the dropdown.');
+      return;
+    }
+    final person = ReceivablePerson(
+      newId(),
+      Category.custom(name, symbol: CategorySymbol.person),
+    );
+    final now = DateTime.now();
+    Navigator.pop<QuickReceivable>(context, (
+      newPerson: person,
+      loan: Expense(
+        id: newId(),
+        amount: cents,
+        category: Category.receivables,
+        note: note.text.trim(),
+        day: dayKey(now),
+        time: timeKey(now),
+        counted: true,
+        personId: person.id,
+      ),
+    ));
+  }
+
   void submitTransaction(Object transaction) {
     try {
       widget.validateTransaction?.call(transaction);
@@ -332,14 +389,68 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
     Navigator.pop(context, transaction);
   }
 
+  Iterable<ReceivablePerson> matchingPeople(String input) {
+    final name = input.trim().toLowerCase();
+    return widget.receivablePeople.where(
+      (person) => person.name.toLowerCase() == name,
+    );
+  }
+
+  void selectPerson(String? id) => setState(() {
+    if (id != personId) loanSelection = null;
+    personId = id;
+    personError = null;
+    loanError = null;
+    transactionError = null;
+  });
+
+  Widget editablePersonEntry() => TextField(
+    controller: personName,
+    focusNode: nameFocus,
+    maxLength: 40,
+    textCapitalization: TextCapitalization.words,
+    textInputAction: TextInputAction.next,
+    onSubmitted: (_) =>
+        useFullScreenEntry ? openKeypad() : amountFocus.requestFocus(),
+    onChanged: (value) => selectPerson(matchingPeople(value).singleOrNull?.id),
+    decoration: InputDecoration(
+      labelText: 'Person',
+      hintText: isCashOut ? 'Type or choose a name' : 'Enter a saved name',
+      errorText: personError,
+      errorMaxLines: 2,
+      counterText: '',
+      suffixIcon: PopupMenuButton<ReceivablePerson>(
+        key: const Key('receivable-person'),
+        tooltip: widget.receivablePeople.isEmpty
+            ? 'No saved people'
+            : 'Choose a saved person',
+        enabled: widget.receivablePeople.isNotEmpty,
+        icon: const Icon(Icons.arrow_drop_down),
+        onSelected: (person) {
+          personName.value = TextEditingValue(
+            text: person.name,
+            selection: TextSelection.collapsed(offset: person.name.length),
+          );
+          selectPerson(person.id);
+        },
+        itemBuilder: (_) => [
+          for (final person in widget.receivablePeople)
+            PopupMenuItem(value: person, child: Text(person.name)),
+        ],
+      ),
+    ),
+  );
+
   Widget personEntry() => InputDecorator(
     decoration: InputDecoration(labelText: 'Person', errorText: personError),
     child: DropdownButtonHideUnderline(
       child: DropdownButton<String>(
+        key: const Key('receivable-person'),
         value: personId,
         isDense: true,
         isExpanded: true,
         hint: const Text('Choose a person'),
+        disabledHint: const Text('No saved people'),
         items: [
           for (final person in widget.receivablePeople)
             DropdownMenuItem(
@@ -355,13 +466,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
               ),
             ),
         ],
-        onChanged: (value) => setState(() {
-          if (value != personId) loanSelection = null;
-          personId = value;
-          personError = null;
-          loanError = null;
-          transactionError = null;
-        }),
+        onChanged: selectPerson,
       ),
     ),
   );
@@ -475,7 +580,11 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
     maxLength: 120,
     decoration: InputDecoration(
       labelText: widget.credit == null ? 'Note (optional)' : 'Name',
-      hintText: isCashOut ? 'e.g. Coffee' : 'e.g. Added money',
+      hintText: quickReceivable
+          ? null
+          : isCashOut
+          ? 'e.g. Coffee'
+          : 'e.g. Added money',
       counterText: '',
     ),
     textInputAction: TextInputAction.done,
@@ -535,7 +644,11 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                           CategoryIcon(item, size: 36),
                           const SizedBox(height: 6),
                           Text(
-                            item.label,
+                            !widget.lockCategory &&
+                                    widget.chooseCustomCategory != null &&
+                                    item == Category.other
+                                ? 'Custom'
+                                : item.label,
                             textAlign: TextAlign.center,
                             style: lettering(
                               11,
@@ -604,7 +717,12 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                             Colors.transparent,
                           ),
                           splashFactory: NoSplash.splashFactory,
-                          onTap: () => setState(() => type = option),
+                          onTap: () => setState(() {
+                            type = option;
+                            personError = null;
+                            loanError = null;
+                            transactionError = null;
+                          }),
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(minHeight: 44),
                             child: Padding(
@@ -645,6 +763,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
       return TextField(
         key: const Key('amount'),
         controller: amount,
+        focusNode: amountFocus,
         autofocus: true,
         maxLength: 12,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -722,6 +841,8 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
         widget.fundsTitle ??
         (widget.credit != null
             ? 'Edit money'
+            : quickReceivable
+            ? 'Receivables'
             : widget.quick
             ? 'Quick add'
             : widget.expense == null
@@ -805,9 +926,13 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                 else
                   categoryEntry(),
               ],
+              if (quickReceivable) ...[
+                const SizedBox(height: 12),
+                transactionTypeEntry(),
+              ],
               if (category == Category.receivables) ...[
                 const SizedBox(height: 14),
-                personEntry(),
+                if (quickReceivable) editablePersonEntry() else personEntry(),
                 if (!isCashOut && personId != null) ...[
                   const SizedBox(height: 14),
                   loanEntry(),
@@ -945,6 +1070,10 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                   child: Text(
                     widget.credit != null
                         ? 'Save changes'
+                        : quickReceivable
+                        ? isCashOut
+                              ? 'Save receivable'
+                              : 'Save repayment'
                         : isTransaction
                         ? isCashOut
                               ? 'Save expense'

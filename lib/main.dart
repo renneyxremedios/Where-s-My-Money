@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 import 'currency.dart';
+import 'account_api.dart';
+import 'account_page.dart';
 import 'category_form.dart';
 import 'design.dart';
 import 'device_preview.dart';
@@ -17,8 +19,6 @@ import 'pages.dart';
 import 'planner.dart';
 import 'receivables_page.dart';
 import 'storage.dart';
-import 'web_startup.dart'
-    if (dart.library.js_interop) 'web_startup_browser.dart';
 part 'shell.dart';
 
 void main() => runApp(const MoneyApp());
@@ -31,6 +31,7 @@ class MoneyApp extends StatefulWidget {
 
 class _MoneyAppState extends State<MoneyApp> with WidgetsBindingObserver {
   final tracker = GlobalKey<_TrackerHomeState>();
+  final accounts = kIsWeb ? AccountApi() : null;
   bool? darkMode;
   bool savingAppearance = false;
   DeviceViewport viewport = DeviceViewport.actual;
@@ -71,6 +72,7 @@ class _MoneyAppState extends State<MoneyApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    accounts?.close();
     super.dispose();
   }
 
@@ -89,17 +91,16 @@ class _MoneyAppState extends State<MoneyApp> with WidgetsBindingObserver {
     darkTheme: darkMoneyTheme,
     themeMode: darkMode == true ? ThemeMode.dark : ThemeMode.light,
     builder: (context, child) {
-      if (darkMode == null) return const ColoredBox(color: Colors.white);
       if (devicePreviewEnabled) {
         return DevicePreviewFrame(viewport: viewport, child: child!);
       }
       return child!;
     },
-    routes: {'/': (_) => TrackerHome(key: tracker)},
+    routes: {'/': (_) => TrackerHome(key: tracker, accounts: accounts)},
     onGenerateInitialRoutes: (_) => [
       MaterialPageRoute<void>(
         settings: const RouteSettings(name: '/'),
-        builder: (_) => TrackerHome(key: tracker),
+        builder: (_) => TrackerHome(key: tracker, accounts: accounts),
       ),
     ],
   );
@@ -110,9 +111,11 @@ class TrackerHome extends StatefulWidget {
     super.key,
     this.read = readLedger,
     this.write = writeLedger,
+    this.accounts,
   });
   final Future<String?> Function() read;
   final Future<bool> Function(String?, String) write;
+  final AccountApi? accounts;
   @override
   State<TrackerHome> createState() => _TrackerHomeState();
 }
@@ -121,8 +124,8 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   Ledger? ledger;
   String? raw;
   bool loadError = false, saving = false;
-  bool startupFinished = kIsWeb;
-  bool webStartupReleased = false;
+  bool accountBusy = false, opening = true;
+  AccountLedger? accountLedger;
   var now = DateTime.now();
   DateTime get today => dayOf(now);
   TrackerTab tab = TrackerTab.today;
@@ -134,7 +137,22 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     scheduleClock();
-    load();
+    unawaited(openLedger());
+  }
+
+  Future<void> openLedger() async {
+    if (widget.accounts case final api?) {
+      try {
+        final user = await api.session().timeout(const Duration(seconds: 3));
+        if (!mounted) return;
+        if (user != null) accountLedger = AccountLedger(api, user);
+      } catch (_) {
+        // The guest ledger remains available when the account service is offline.
+      }
+    }
+    if (!mounted) return;
+    opening = false;
+    await load();
   }
 
   @override
@@ -154,7 +172,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
       if (!mounted) return;
       final previousDay = today;
       setState(scheduleClock);
-      if (today != previousDay && !saving) unawaited(load());
+      if (today != previousDay && !saving && !opening) unawaited(load());
     });
   }
 
@@ -162,7 +180,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       setState(scheduleClock);
-      if (!saving) load();
+      if (!saving && !opening) load();
     }
   }
 
@@ -172,7 +190,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     setState(() {
       scheduleClock();
     });
-    load();
+    if (!opening) load();
   }
 
   void selectTab(TrackerTab selected) {
@@ -185,15 +203,17 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
 
   Future<void> load() async {
     final generation = ++readGeneration;
+    final read = accountLedger?.read ?? widget.read;
+    final write = accountLedger?.write ?? widget.write;
     try {
       for (var attempt = 0; attempt < 3; attempt++) {
-        var data = await widget.read();
+        var data = await read();
         if (!mounted || generation != readGeneration) return;
         final saved = data == null ? const Ledger() : Ledger.decode(data);
         final result = saved.applyScheduled(today);
         if (!identical(result, saved)) {
           final updated = result.encode();
-          if (!await widget.write(data, updated)) continue;
+          if (!await write(data, updated)) continue;
           data = updated;
         }
         if (mounted && generation == readGeneration) {
@@ -231,7 +251,8 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     try {
       final updated = next.applyScheduled(postingDay);
       final data = updated.encode();
-      if (!await widget.write(expected, data)) {
+      final write = accountLedger?.write ?? widget.write;
+      if (!await write(expected, data)) {
         await load();
         notice(
           'Your entries changed in another window. Review the latest totals and try again.',
@@ -245,8 +266,14 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
           loadError = false;
         });
       }
+    } on AccountException catch (error) {
+      notice(error.message);
     } catch (_) {
-      notice('Could not save on this device. Please try again.');
+      notice(
+        accountLedger == null
+            ? 'Could not save on this device. Please try again.'
+            : 'Could not save to your account. Check your connection and try again.',
+      );
     } finally {
       if (mounted) {
         setState(() => saving = false);
@@ -456,6 +483,30 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> quickReceivable() async {
+    final before = ledger!, expected = raw;
+    final result = await entry<Object>(
+      EntryForm(
+        currency: before.currency,
+        initialCategory: Category.receivables,
+        quick: true,
+        lockCategory: true,
+        counted: true,
+        receivablePeople: before.receivablePeople,
+        receivableLoans: before.loansFor,
+        validateTransaction: (transaction) =>
+            withTransaction(before, transaction),
+      ),
+    );
+    if (result == null || !mounted) return;
+    if (result is QuickReceivable) {
+      final updated = before.withReceivablePerson(result.newPerson);
+      await commit(updated.withExpense(result.loan), expected);
+    } else {
+      await commit(withTransaction(before, result), expected);
+    }
+  }
+
   void openReceivablePerson(ReceivablePerson person) {
     unawaited(sheet<void>(ReceivableDetails(ledger: ledger!, person: person)));
   }
@@ -474,13 +525,13 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     ),
   );
 
-  Future<void> customCategory() async {
+  Future<void> customCategory({bool quick = false}) async {
     final selected = await chooseCustomCategory();
     if (selected == null || !mounted) return;
     final before = ledger!, expected = raw;
     try {
       await commit(before.withCustomCategory(selected), expected);
-      if (mounted && ledger!.categories.contains(selected)) {
+      if (quick && mounted && ledger!.categories.contains(selected)) {
         await expense(category: selected, quick: true);
       }
     } on FormatException catch (error) {
@@ -491,38 +542,64 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   Future<void> moneyBreakdown() async {
     final current = ledger!;
     final totals = current.addedMoneyByType;
-    await sheet<void>(
-      SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(22, 16, 22, 22),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Money breakdown',
-                      style: lettering(23, weight: FontWeight.bold),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Close',
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 240);
+    await showGeneralDialog<void>(
+      context: context,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierDismissible: true,
+      transitionDuration: duration,
+      transitionBuilder: (context, animation, _, child) => SlideTransition(
+        position: Tween(begin: const Offset(0, -1), end: Offset.zero).animate(
+          CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+        ),
+        child: child,
+      ),
+      pageBuilder: (context, _, _) => SafeArea(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Material(
+              color: Theme.of(context).colorScheme.surface,
+              borderRadius: const BorderRadius.vertical(
+                bottom: Radius.circular(24),
               ),
-              const Text('Total money added by type'),
-              const SizedBox(height: 8),
-              if (totals.isEmpty) const Text('No money added yet.'),
-              for (final total in totals.entries)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(total.key),
-                  trailing: Text(current.currency.format(total.value)),
+              clipBehavior: Clip.antiAlias,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(22, 16, 22, 22),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Money breakdown',
+                            style: lettering(23, weight: FontWeight.bold),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Close',
+                          onPressed: () => Navigator.pop(context),
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                      ],
+                    ),
+                    const Text('Total money added by type'),
+                    const SizedBox(height: 8),
+                    if (totals.isEmpty) const Text('No money added yet.'),
+                    for (final total in totals.entries)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(total.key),
+                        trailing: Text(current.currency.format(total.value)),
+                      ),
+                  ],
                 ),
-            ],
+              ),
+            ),
           ),
         ),
       ),
@@ -548,6 +625,143 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
           ),
         ),
       ),
+    ),
+  );
+
+  void switchLedger(AccountLedger? selected) {
+    readGeneration++;
+    setState(() {
+      accountLedger = selected;
+      ledger = null;
+      raw = null;
+      loadError = false;
+      ledgerCategory = null;
+    });
+  }
+
+  Future<void> signIn() async {
+    final api = widget.accounts!;
+    final user = await Navigator.of(context).push<AccountUser>(
+      MaterialPageRoute(builder: (_) => AccountPage(api: api)),
+    );
+    if (user == null || !mounted) return;
+    final cloud = AccountLedger(api, user);
+    switchLedger(cloud);
+    await load();
+    if (mounted && identical(accountLedger, cloud) && cloud.isEmpty) {
+      await importDeviceLedger(automatic: true);
+    }
+  }
+
+  Future<void> signOut() async {
+    if (accountBusy || saving) return;
+    setState(() => accountBusy = true);
+    try {
+      await widget.accounts!.auth('sign-out', {});
+      if (!mounted) return;
+      switchLedger(null);
+      await load();
+    } catch (_) {
+      notice('Could not sign out. Check your connection and try again.');
+    } finally {
+      if (mounted) setState(() => accountBusy = false);
+    }
+  }
+
+  Future<void> importDeviceLedger({bool automatic = false}) async {
+    try {
+      final device = await widget.read();
+      if (!mounted) return;
+      if (device == null) {
+        if (!automatic) notice('There are no guest records on this device.');
+        return;
+      }
+      await importAccountLedger(Ledger.decode(device));
+    } catch (_) {
+      if (!automatic) notice('Could not open the guest ledger on this device.');
+    }
+  }
+
+  Future<void> importAccountLedger(Ledger imported) async {
+    final cloud = accountLedger;
+    if (cloud == null || saving || accountBusy) return;
+    if (!cloud.isEmpty) {
+      notice(
+        'This account already has a ledger. The source records are still available.',
+      );
+      return;
+    }
+    final accepted = await confirm(
+      context,
+      'Save records to your account?',
+      'Copy your expenses and loans (${imported.entries.length}), money entries (${imported.additions.length + imported.income.length}), and plans (${imported.schedules.length}) to ${cloud.user.email}. The copy includes your balance and ${imported.currency.code} currency.',
+      'Save to account',
+    );
+    if (!accepted || !mounted || !identical(cloud, accountLedger)) return;
+    setState(() => accountBusy = true);
+    try {
+      final saved = await cloud.import(imported.encode());
+      if (!mounted) return;
+      await load();
+      notice(
+        saved ? 'Records saved to your account.' : 'This account already has a ledger. The source records are still available.',
+      );
+    } on AccountException catch (error) {
+      notice(error.message);
+    } catch (_) {
+      notice(
+        'Could not confirm the import. Check your connection and try again.',
+      );
+    } finally {
+      if (mounted) setState(() => accountBusy = false);
+    }
+  }
+
+  Widget mePage(bool available) => Panel(
+    padding: 8,
+    child: Column(
+      children: [
+        if (widget.accounts != null) ...[
+          if (accountLedger case final cloud?) ...[
+            ListTile(
+              leading: const Icon(Icons.person_outline),
+              title: Text(cloud.user.email, overflow: TextOverflow.ellipsis),
+              subtitle: const Text('Account'),
+              trailing: TextButton(
+                onPressed: accountBusy || saving ? null : signOut,
+                child: const Text('Sign out'),
+              ),
+            ),
+            if (cloud.isEmpty)
+              ListTile(
+                leading: const Icon(Icons.cloud_upload_outlined),
+                title: const Text('Save device records to account'),
+                onTap: available ? importDeviceLedger : null,
+              ),
+          ] else
+            ListTile(
+              leading: const Icon(Icons.person_outline),
+              title: const Text('Sign in or create an account'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: opening ? null : signIn,
+            ),
+          const Divider(height: 1),
+        ],
+        ListTile(
+          leading: const Icon(Icons.tune_rounded),
+          title: const Text('Settings'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: available ? settings : null,
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(Icons.history_rounded),
+          title: const Text('History'),
+          subtitle: const Text('View past transactions'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: available ? readOnlyHistory : null,
+        ),
+      ],
     ),
   );
 
@@ -666,8 +880,16 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
               ),
               ListTile(
                 leading: const Icon(Icons.restore_page_outlined),
-                title: const Text('Restore backup'),
-                subtitle: const Text('Load a saved ledger from a file'),
+                title: Text(
+                  accountLedger == null
+                      ? 'Restore backup'
+                      : 'Import backup to account',
+                ),
+                subtitle: Text(
+                  accountLedger == null
+                      ? 'Load a saved ledger from a file'
+                      : 'Copy a saved ledger into an empty account',
+                ),
                 onTap: () => Navigator.pop(context, 'restore'),
               ),
               const Divider(),
@@ -723,6 +945,10 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
       final bytes = file.files.single.bytes;
       if (bytes == null) throw const FormatException();
       final restored = Ledger.decode(utf8.decode(bytes));
+      if (accountLedger != null) {
+        await importAccountLedger(restored);
+        return;
+      }
       if (await confirm(
             context,
             'Restore this backup?',
@@ -743,57 +969,29 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     }
   }
 
-  Widget withStartupTransition(Widget screen) {
-    if (kIsWeb) return screen;
-    return AnimatedSwitcher(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 220),
-      switchOutCurve: Curves.easeIn,
-      transitionBuilder: (child, animation) => child is StartupScreen
-          ? FadeTransition(opacity: animation, child: child)
-          : child,
-      layoutBuilder: (current, previous) => Stack(
-        fit: StackFit.expand,
-        children: [
-          ?current,
-          for (final outgoing in previous)
-            AbsorbPointer(child: ExcludeSemantics(child: outgoing)),
-        ],
-      ),
-      child: screen,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final data = ledger;
-    if (!startupFinished || (data == null && !loadError)) {
-      if (kIsWeb) return const Scaffold(backgroundColor: Colors.white);
-      return withStartupTransition(
-        StartupScreen(onFinished: () => setState(() => startupFinished = true)),
-      );
-    }
-    if (kIsWeb && !webStartupReleased) {
-      webStartupReleased = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) finishWebStartup();
-      });
-    }
-    final available = data != null && !loadError && !saving;
+    final available = data != null && !loadError && !saving && !accountBusy;
     Widget page;
-    if (loadError) {
+    if (tab == TrackerTab.me) {
+      page = mePage(available);
+    } else if (loadError) {
       page = Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Your saved ledger could not be opened.'),
+            Text(
+              accountLedger == null ? 'Your saved ledger could not be opened.' : 'Could not open your account ledger. Check your connection or sign in again from Me.',
+            ),
             TextButton(onPressed: load, child: const Text('Try again')),
           ],
         ),
       );
+    } else if (data == null) {
+      page = const SizedBox.shrink();
     } else {
-      final current = data!;
+      final current = data;
       page = switch (tab) {
         TrackerTab.today => TodayPage(
           ledger: current,
@@ -801,7 +999,8 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
           funds: funds,
           moneyBreakdown: moneyBreakdown,
           add: (c) => expense(category: c, quick: true),
-          custom: customCategory,
+          custom: () => customCategory(quick: true),
+          receivable: quickReceivable,
           edit: (e) => expense(existing: e),
           history: () => selectTab(TrackerTab.ledger),
         ),
@@ -811,6 +1010,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
           edit: (e, category) => expense(existing: e, category: category),
           editCredit: editCredit,
           addPerson: available ? addReceivablePerson : null,
+          addCustomCategory: available ? customCategory : null,
           openPerson: openReceivablePerson,
         ),
         TrackerTab.insights => InsightsPage(ledger: current, day: today),
@@ -822,43 +1022,22 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
           edit: (schedule) =>
               plan(isIncome: schedule.isIncome, existing: schedule),
         ),
-        TrackerTab.me => Panel(
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.tune_rounded),
-                title: const Text('Settings'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: available ? settings : null,
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.history_rounded),
-                title: const Text('History'),
-                subtitle: const Text('View past transactions'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: available ? readOnlyHistory : null,
-              ),
-            ],
-          ),
-        ),
+        TrackerTab.me => mePage(available),
       };
     }
-    return withStartupTransition(
-      TrackerShell(
-        tab: tab,
-        title: tab == TrackerTab.today && data != null
-            ? data.currency.greeting(now)
-            : tab.label,
-        day: today,
-        select: selectTab,
-        onTransaction: tab == TrackerTab.ledger && data != null && !loadError
-            ? (type) {
-                if (available) expense(type: type, category: ledgerCategory);
-              }
-            : null,
-        child: AbsorbPointer(absorbing: saving, child: page),
-      ),
+    return TrackerShell(
+      tab: tab,
+      title: tab == TrackerTab.today && data != null
+          ? data.currency.greeting(now)
+          : tab.label,
+      day: today,
+      select: selectTab,
+      onTransaction: tab == TrackerTab.ledger && data != null && !loadError
+          ? (type) {
+              if (available) expense(type: type, category: ledgerCategory);
+            }
+          : null,
+      child: AbsorbPointer(absorbing: saving || accountBusy, child: page),
     );
   }
 }

@@ -1,0 +1,19 @@
+{
+  "name": "wheres-my-money-backend",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env preview.mjs",
+    "migrate": "node --env-file-if-exists=.env migrate.mjs",
+    "test": "node --env-file-if-exists=.env --test",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@neondatabase/auth": "0.7.0-beta",
+    "@neondatabase/serverless": "1.2.2"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

@@ -37,6 +37,9 @@ migrate_working_dir/
 .env
 .env.*
 !.env.example
+node_modules/
+.wrangler/
+.dev.vars*
 *.keystore
 *.jks
 *.p12

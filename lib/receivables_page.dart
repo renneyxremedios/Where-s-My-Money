@@ -8,46 +8,31 @@ class ReceivablesPanel extends StatelessWidget {
   const ReceivablesPanel({
     super.key,
     required this.ledger,
-    this.addPerson,
     required this.openPerson,
   });
 
   final Ledger ledger;
-  final VoidCallback? addPerson;
   final ValueChanged<ReceivablePerson> openPerson;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      if (addPerson != null) ...[
-        FilledButton.icon(
-          onPressed: addPerson,
-          icon: const Icon(Icons.person_add_alt_1_outlined),
-          label: const Text('Add account'),
-        ),
-        const SizedBox(height: 12),
+  Widget build(BuildContext context) => Panel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (ledger.receivablePeople.isEmpty)
+          const Text('No accounts added yet.'),
+        for (final person in ledger.receivablePeople)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(person.name),
+            subtitle: Text(
+              'Remaining balance ${ledger.currency.format(remainingFor(person))}',
+            ),
+            trailing: CategoryIcon(person.appearance),
+            onTap: () => openPerson(person),
+          ),
       ],
-      Panel(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (ledger.receivablePeople.isEmpty)
-              const Text('No accounts added yet.'),
-            for (final person in ledger.receivablePeople)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(person.name),
-                subtitle: Text(
-                  'Remaining balance ${ledger.currency.format(remainingFor(person))}',
-                ),
-                trailing: CategoryIcon(person.appearance),
-                onTap: () => openPerson(person),
-              ),
-          ],
-        ),
-      ),
-    ],
+    ),
   );
 
   int remainingFor(ReceivablePerson person) =>
