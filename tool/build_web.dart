@@ -79,11 +79,28 @@ const prefix = 'wmm:' + self.registration.scope + ':';
 const version = prefix + '$version';
 const files = ${jsonEncode(files)};
 const scope = new URL(self.registration.scope);
+const documents = files.filter(name => name.endsWith('.html') && name !== 'index.html');
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(version);
     try {
-      await cache.addAll(files.map(name => new Request(new URL(name, self.registration.scope), {cache: 'reload'})));
+      // Cloudflare redirects index.html to the root. Cache the root directly so
+      // the stored homepage can be returned to browser navigation requests.
+      await cache.addAll(files.map(name => new Request(name === 'index.html'
+        ? scope : new URL(name, scope), {cache: 'reload'})));
+      for (const name of documents) {
+        const url = new URL(name, scope);
+        const response = await cache.match(url);
+        if (response?.redirected && response.url.startsWith(scope.href)) {
+          // Fetch the canonical document directly so the cached response has
+          // no redirect history. Both addresses can then work offline.
+          const canonical = await fetch(response.url, {cache: 'reload', redirect: 'error'});
+          if (canonical.ok) {
+            await cache.put(response.url, canonical.clone());
+            await cache.put(url, canonical);
+          }
+        }
+      }
     } catch (error) { await caches.delete(version); throw error; }
     await self.skipWaiting();
   })());
@@ -102,15 +119,16 @@ self.addEventListener('fetch', event => {
   if (path.startsWith('api/')) return;
   event.respondWith((async () => {
     const cache = await caches.open(version);
-    const key = event.request.mode === 'navigate' && !files.includes(path)
-      ? new URL('index.html', scope) : event.request;
+    const appNavigation = event.request.mode === 'navigate' &&
+      (path === 'index.html' || (!files.includes(path) && !documents.includes(path + '.html')));
+    const key = appNavigation ? scope : event.request;
     const current = await cache.match(key, {ignoreSearch:true});
-    if (current) return current;
+    if (current && !current.redirected) return current;
     if (event.request.mode !== 'navigate') {
       const older = (await caches.keys()).filter(name => name.startsWith(prefix) && name < version).sort().pop();
       if (older) {
         const previous = await (await caches.open(older)).match(key, {ignoreSearch:true});
-        if (previous) return previous;
+        if (previous && !previous.redirected) return previous;
       }
     }
     return fetch(event.request);
