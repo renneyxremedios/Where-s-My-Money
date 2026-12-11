@@ -28,7 +28,7 @@ class _CategoryFormState extends State<CategoryForm> {
       ? CategorySymbol.person
       : CategorySymbol.label;
   String? image, imageError;
-  bool loading = false;
+  bool loading = false, showAllIcons = false;
 
   void save() {
     if (!loading && form.currentState!.validate()) {
@@ -104,120 +104,145 @@ class _CategoryFormState extends State<CategoryForm> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.forPerson ? 'Add account' : 'Custom category'),
-    content: SizedBox(
-      width: 360,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.only(top: 8),
-        child: Form(
-          key: form,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextFormField(
-                autofocus: true,
-                maxLength: 40,
-                decoration: InputDecoration(
-                  labelText: widget.forPerson ? 'Name' : 'Category name',
-                  hintText: widget.forPerson ? 'e.g. Alex' : 'e.g. Health',
-                ),
-                onChanged: (text) => name = text,
-                validator: (text) => widget.validate(text ?? ''),
-                textInputAction: TextInputAction.done,
-                onFieldSubmitted: (_) => FocusScope.of(context).unfocus(),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  CategoryIcon(
-                    Category.custom('Preview', symbol: symbol, image: image),
-                    size: 52,
+  Widget build(BuildContext context) {
+    final suggested = [
+      if (widget.forPerson) CategorySymbol.person else CategorySymbol.label,
+      CategorySymbol.heart,
+      CategorySymbol.health,
+      CategorySymbol.home,
+    ];
+    if (!suggested.contains(symbol)) suggested[3] = symbol;
+    final icons = showAllIcons ? categorySymbols.keys : suggested;
+    return AlertDialog(
+      title: Text(widget.forPerson ? 'Add account' : 'Custom category'),
+      content: SizedBox(
+        width: 360,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 8),
+          child: Form(
+            key: form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextFormField(
+                  autofocus: true,
+                  maxLength: 40,
+                  decoration: InputDecoration(
+                    labelText: widget.forPerson ? 'Name' : 'Category name',
+                    hintText: widget.forPerson ? 'e.g. Alex' : 'e.g. Health',
                   ),
-                  const SizedBox(width: 12),
-                  Flexible(
-                    child: OutlinedButton.icon(
-                      onPressed: loading ? null : upload,
-                      icon: const Icon(Icons.add_photo_alternate_outlined),
-                      label: Text(
-                        loading
-                            ? 'Loading image…'
-                            : image == null
-                            ? 'Upload image'
-                            : 'Change image',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (image != null)
-                TextButton(
-                  onPressed: loading
-                      ? null
-                      : () => setState(() => image = null),
-                  child: const Text('Remove image'),
+                  onChanged: (text) => name = text,
+                  validator: (text) => widget.validate(text ?? ''),
+                  textInputAction: TextInputAction.done,
+                  onFieldSubmitted: (_) => FocusScope.of(context).unfocus(),
                 ),
-              if (imageError != null)
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    imageError!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 16),
-              const Text('Choose an icon'),
-              const SizedBox(height: 8),
-              LayoutBuilder(
-                builder: (context, bounds) => Wrap(
+                const SizedBox(height: 12),
+                Row(
                   children: [
-                    for (final entry in categorySymbols.entries)
-                      SizedBox(
-                        width: bounds.maxWidth / 5,
-                        height: 48,
-                        child: Semantics(
-                          selected: image == null && symbol == entry.key,
-                          child: IconButton(
-                            tooltip: entry.value.label,
-                            style: IconButton.styleFrom(
-                              backgroundColor:
-                                  image == null && symbol == entry.key
-                                  ? Theme.of(context)
-                                        .colorScheme
-                                        .primaryContainer
-                                  : null,
-                            ),
-                            onPressed: loading
-                                ? null
-                                : () => setState(() {
-                                    symbol = entry.key;
-                                    imageError = null;
-                                    image = null;
-                                  }),
-                            icon: Icon(entry.value.icon),
-                          ),
+                    CategoryIcon(
+                      Category.custom('Preview', symbol: symbol, image: image),
+                      size: 52,
+                    ),
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: OutlinedButton.icon(
+                        onPressed: loading ? null : upload,
+                        icon: const Icon(Icons.add_photo_alternate_outlined),
+                        label: Text(
+                          loading
+                              ? 'Loading image…'
+                              : image == null
+                              ? 'Upload image'
+                              : 'Change image',
                         ),
                       ),
+                    ),
                   ],
                 ),
-              ),
-            ],
+                if (image != null)
+                  TextButton(
+                    onPressed: loading
+                        ? null
+                        : () => setState(() => image = null),
+                    child: const Text('Remove image'),
+                  ),
+                if (imageError != null)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      imageError!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                const Text('Choose an icon'),
+                const SizedBox(height: 8),
+                LayoutBuilder(
+                  builder: (context, bounds) => Wrap(
+                    children: [
+                      for (final option in icons)
+                        SizedBox(
+                          width: bounds.maxWidth / (showAllIcons ? 5 : 4),
+                          height: 48,
+                          child: Semantics(
+                            selected: image == null && symbol == option,
+                            child: IconButton(
+                              tooltip: categorySymbols[option]!.label,
+                              style: IconButton.styleFrom(
+                                backgroundColor:
+                                    image == null && symbol == option
+                                    ? Theme.of(context)
+                                          .colorScheme
+                                          .primaryContainer
+                                    : null,
+                              ),
+                              onPressed: loading
+                                  ? null
+                                  : () => setState(() {
+                                      symbol = option;
+                                      imageError = null;
+                                      image = null;
+                                    }),
+                              icon: Icon(categorySymbols[option]!.icon),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                SizedBox(
+                  width: double.infinity,
+                  child: IconButton(
+                    tooltip: showAllIcons
+                        ? 'Show fewer icons'
+                        : 'Show more icons',
+                    onPressed: () =>
+                        setState(() => showAllIcons = !showAllIcons),
+                    icon: Icon(
+                      showAllIcons
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: loading ? null : save,
-        child: Text(widget.forPerson ? 'Save account' : 'Save category'),
-      ),
-    ],
-  );
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: loading ? null : save,
+          child: Text(widget.forPerson ? 'Save account' : 'Save category'),
+        ),
+      ],
+    );
+  }
 }

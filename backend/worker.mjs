@@ -78,6 +78,13 @@ function rateLimited() {
   return json({ message: 'Too many attempts. Try again shortly.' }, 429, new Headers({ 'Retry-After': '60' }));
 }
 
+const accountEmail = /^[^@.\s\x00-\x1f\x7f]+(?:\.[^@.\s\x00-\x1f\x7f]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
+function validAccountEmail(value) {
+  return typeof value === 'string' && value.trim().length <= 254 &&
+    value.trim().indexOf('@') <= 64 && accountEmail.test(value.trim());
+}
+
 async function allowsEmail(env, email, group) {
   if (!env.AUTH_EMAIL_LIMIT || typeof email !== 'string') return true;
   const address = new TextEncoder().encode(email.trim().toLowerCase());
@@ -119,6 +126,9 @@ export async function handleApi(request, env, database) {
       if (path !== 'sign-out' && !await allowsIp(request, env)) return rateLimited();
       const { body, data, status } = await readBody(request, maxAuthBytes);
       if (status) return badBody(status);
+      if (path !== 'sign-out' && !validAccountEmail(data.email)) {
+        return json({ code: 'INVALID_EMAIL', message: 'Enter a valid email.' }, 400);
+      }
       if (!await allowsEmail(env, data.email, authGroup(path))) return rateLimited();
       const response = await proxyAuth(new Request(url, { method: request.method, headers: request.headers, body }), path, env);
       if (!response.ok) {

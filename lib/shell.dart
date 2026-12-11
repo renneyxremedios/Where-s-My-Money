@@ -13,7 +13,7 @@ enum TrackerTab {
   final IconData icon;
 }
 
-class TrackerShell extends StatelessWidget {
+class TrackerShell extends StatefulWidget {
   const TrackerShell({
     super.key,
     required this.tab,
@@ -22,6 +22,7 @@ class TrackerShell extends StatelessWidget {
     required this.select,
     required this.child,
     this.onTransaction,
+    this.onAppearanceChanged,
   });
   final TrackerTab tab;
   final String title;
@@ -29,61 +30,112 @@ class TrackerShell extends StatelessWidget {
   final ValueChanged<TrackerTab> select;
   final Widget child;
   final ValueChanged<TransactionType>? onTransaction;
+  final ValueChanged<bool>? onAppearanceChanged;
+
+  @override
+  State<TrackerShell> createState() => _TrackerShellState();
+}
+
+class _TrackerShellState extends State<TrackerShell> {
+  double slideFrom = 0;
+
+  @override
+  void didUpdateWidget(covariant TrackerShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tab != widget.tab) {
+      slideFrom = widget.tab.index > oldWidget.tab.index ? .035 : -.035;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final tab = widget.tab;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final motion = reducedMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 230);
     final wide = MediaQuery.sizeOf(context).width >= 780;
     final colors = Theme.of(context).colorScheme;
+    const contentWidth = 984.0;
     return Scaffold(
       body: SafeArea(
         bottom: false,
-        child: SingleChildScrollView(
+        child: TweenAnimationBuilder<double>(
           key: ValueKey(tab),
-          physics: const ClampingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            wide ? 28 : 17,
-            wide ? 33 : 20,
-            wide ? 28 : 17,
-            25,
+          tween: Tween(begin: reducedMotion || slideFrom == 0 ? 1 : 0, end: 1),
+          duration: motion,
+          curve: Curves.easeOutCubic,
+          builder: (context, progress, child) => FractionalTranslation(
+            translation: Offset(slideFrom * (1 - progress), 0),
+            transformHitTests: false,
+            child: Opacity(opacity: progress, child: child),
           ),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 984),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      title,
-                      style: lettering(
-                        wide ? 34 : 30,
-                        weight: FontWeight.w700,
-                        spacing: -1.2,
+          child: SingleChildScrollView(
+            physics: const ClampingScrollPhysics(),
+            padding: EdgeInsets.only(top: wide ? 33 : 20, bottom: 25),
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                final pageMargin = wide ? 28.0 : 17.0;
+                final contentInset = ((bounds.maxWidth - contentWidth) / 2)
+                    .clamp(pageMargin, double.infinity);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: EdgeInsetsDirectional.only(
+                        start: contentInset,
+                        end: 14,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Semantics(
+                              header: true,
+                              child: Text(
+                                widget.title,
+                                style: lettering(
+                                  wide ? 34 : 30,
+                                  weight: FontWeight.w700,
+                                  spacing: -1.2,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (widget.onAppearanceChanged case final change?)
+                            AppearanceButton(onChanged: change),
+                        ],
                       ),
                     ),
-                  ),
-                  if (tab == TrackerTab.today) ...[
-                    const SizedBox(height: 3),
-                    Text(
-                      DateFormat('EEEE, MMMM d').format(day),
-                      style: lettering(
-                        13,
-                        color: colors.onSurfaceVariant,
-                        weight: FontWeight.w400,
+                    Padding(
+                      padding: EdgeInsets.symmetric(horizontal: contentInset),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (tab == TrackerTab.today) ...[
+                            const SizedBox(height: 3),
+                            Text(
+                              DateFormat('EEEE, MMMM d').format(widget.day),
+                              style: lettering(
+                                13,
+                                color: colors.onSurfaceVariant,
+                                weight: FontWeight.w400,
+                              ),
+                            ),
+                          ],
+                          SizedBox(
+                            height: tab == TrackerTab.ledger
+                                ? 8
+                                : wide
+                                ? 23
+                                : 18,
+                          ),
+                          widget.child,
+                        ],
                       ),
                     ),
                   ],
-                  SizedBox(
-                    height: tab == TrackerTab.ledger
-                        ? 8
-                        : wide
-                        ? 23
-                        : 18,
-                  ),
-                  child,
-                ],
-              ),
+                );
+              },
             ),
           ),
         ),
@@ -98,13 +150,13 @@ class TrackerShell extends StatelessWidget {
           child: Center(
             heightFactor: 1,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 984),
+              constraints: const BoxConstraints(maxWidth: contentWidth),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (onTransaction case final open?)
+                    if (widget.onTransaction case final open?)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(17, 7, 17, 7),
                         child: Row(
@@ -113,17 +165,19 @@ class TrackerShell extends StatelessWidget {
                               if (type == TransactionType.cashOut)
                                 const SizedBox(width: 12),
                               Expanded(
-                                child: FilledButton(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: transactionColor(type),
-                                    foregroundColor: Colors.black,
-                                    shape: const StadiumBorder(),
-                                    minimumSize: const Size(0, 44),
-                                  ),
-                                  onPressed: () => open(type),
-                                  child: Text(
-                                    type.label,
-                                    textAlign: TextAlign.center,
+                                child: SpringPress(
+                                  child: FilledButton(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: transactionColor(type),
+                                      foregroundColor: Colors.black,
+                                      shape: const StadiumBorder(),
+                                      minimumSize: const Size(0, 44),
+                                    ),
+                                    onPressed: () => open(type),
+                                    child: Text(
+                                      type.label,
+                                      textAlign: TextAlign.center,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -131,57 +185,85 @@ class TrackerShell extends StatelessWidget {
                           ],
                         ),
                       ),
-                    Row(
+                    Stack(
                       children: [
-                        for (final destination in TrackerTab.values)
-                          Expanded(
-                            child: Semantics(
-                              selected: tab == destination,
-                              button: true,
-                              child: InkWell(
-                                onTap: () => select(destination),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 5,
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 52,
-                                        height: 28,
-                                        decoration: BoxDecoration(
-                                          color: tab == destination
-                                              ? colors.primaryContainer
-                                              : null,
-                                          borderRadius: BorderRadius.circular(
-                                            12,
-                                          ),
-                                        ),
-                                        child: Icon(
-                                          destination.icon,
-                                          color: tab == destination
-                                              ? colors.primary
-                                              : colors.onSurfaceVariant,
-                                          size: 20,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        destination.label,
-                                        style: lettering(
-                                          11,
-                                          color: tab == destination
-                                              ? colors.primary
-                                              : colors.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ],
+                        Positioned.fill(
+                          top: 5,
+                          child: IgnorePointer(
+                            child: AnimatedAlign(
+                              alignment: AlignmentDirectional(
+                                2 * tab.index / (TrackerTab.values.length - 1) -
+                                    1,
+                                -1,
+                              ),
+                              duration: motion,
+                              curve: Curves.easeOutCubic,
+                              child: FractionallySizedBox(
+                                widthFactor: 1 / TrackerTab.values.length,
+                                child: Center(
+                                  heightFactor: 1,
+                                  child: Container(
+                                    width: 52,
+                                    height: 28,
+                                    decoration: BoxDecoration(
+                                      color: colors.primaryContainer,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
+                        ),
+                        Row(
+                          children: [
+                            for (final destination in TrackerTab.values)
+                              Expanded(
+                                child: Semantics(
+                                  selected: tab == destination,
+                                  button: true,
+                                  child: SpringPress(
+                                    child: InkWell(
+                                      onTap: () => widget.select(destination),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 5,
+                                        ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            SizedBox(
+                                              height: 28,
+                                              child: Center(
+                                                child: Icon(
+                                                  destination.icon,
+                                                  color: tab == destination
+                                                      ? colors.primary
+                                                      : colors.onSurfaceVariant,
+                                                  size: 20,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            AnimatedDefaultTextStyle(
+                                              duration: motion,
+                                              style: lettering(
+                                                11,
+                                                color: tab == destination
+                                                    ? colors.primary
+                                                    : colors.onSurfaceVariant,
+                                              ),
+                                              child: Text(destination.label),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                       ],
                     ),
                   ],

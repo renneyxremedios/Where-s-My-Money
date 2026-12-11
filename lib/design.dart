@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
+import 'currency.dart';
 import 'ledger.dart';
 
 const _brandBlue = Color(0xff3456df);
@@ -69,9 +70,11 @@ ThemeData _moneyTheme(Brightness brightness) {
         ),
       ),
     ),
-    bottomSheetTheme: BottomSheetThemeData(
-      backgroundColor: colors.surface,
-      showDragHandle: false,
+    dialogTheme: DialogThemeData(
+      backgroundColor: colors.surfaceContainerHigh,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
@@ -94,6 +97,162 @@ TextStyle lettering(
   letterSpacing: spacing,
   height: 1.18,
 );
+
+class AppearanceButton extends StatelessWidget {
+  const AppearanceButton({super.key, required this.onChanged});
+
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return SpringPress(
+      child: IconButton(
+        tooltip: dark ? 'Switch to light mode' : 'Switch to dark mode',
+        icon: Icon(dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+        onPressed: () => onChanged(!dark),
+      ),
+    );
+  }
+}
+
+class DialogContent extends StatelessWidget {
+  const DialogContent({super.key, required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    padding: const EdgeInsets.fromLTRB(24, 14, 24, 24),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                header: true,
+                namesRoute: true,
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Close',
+              onPressed: () => Navigator.pop(context),
+              icon: const Icon(Icons.close_rounded),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        child,
+      ],
+    ),
+  );
+}
+
+/// Gives pointer presses a small spring without changing the hit target.
+class SpringPress extends StatefulWidget {
+  const SpringPress({super.key, required this.child, this.enabled = true});
+
+  final Widget child;
+  final bool enabled;
+
+  @override
+  State<SpringPress> createState() => _SpringPressState();
+}
+
+class _SpringPressState extends State<SpringPress>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _press = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 75),
+    reverseDuration: const Duration(milliseconds: 250),
+  );
+  int? _pointer;
+
+  void _down(PointerDownEvent event) {
+    if (_pointer != null ||
+        !widget.enabled ||
+        MediaQuery.disableAnimationsOf(context) ||
+        event.buttons != 1) {
+      return;
+    }
+    _pointer = event.pointer;
+    _press.animateTo(1, curve: Curves.easeOut);
+  }
+
+  Future<void> _up(PointerEvent event) async {
+    if (event.pointer != _pointer) return;
+    _pointer = null;
+    // A quick tap still gets a visible compression before the spring back.
+    final animation = _press.animateTo(1);
+    await animation;
+    if (mounted && _pointer == null) {
+      _press.animateBack(0, curve: Curves.easeOutBack);
+    }
+  }
+
+  @override
+  void dispose() {
+    _press.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: _down,
+    onPointerUp: _up,
+    onPointerCancel: _up,
+    child: AnimatedBuilder(
+      animation: _press,
+      child: widget.child,
+      builder: (context, child) => Transform.scale(
+        scale: 1 - .055 * _press.value,
+        transformHitTests: false,
+        child: child,
+      ),
+    ),
+  );
+}
+
+class _MoneyCounter extends StatelessWidget {
+  const _MoneyCounter({
+    required this.amount,
+    required this.currency,
+    required this.style,
+    this.label = '',
+    this.colorNegative = false,
+  });
+
+  final int amount;
+  final LedgerCurrency currency;
+  final TextStyle style;
+  final String label;
+  final bool colorNegative;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<int>(
+    key: ValueKey(currency),
+    tween: IntTween(begin: amount, end: amount),
+    duration: MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 430),
+    curve: Curves.easeOutCubic,
+    builder: (context, value, _) => Text(
+      '$label${currency.format(value)}',
+      semanticsLabel: '$label${currency.format(amount)}',
+      style: style.copyWith(
+        color: colorNegative && value < 0 ? expenseColor : null,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    ),
+  );
+}
 
 const categorySymbols = <CategorySymbol, ({IconData icon, String label})>{
   CategorySymbol.person: (icon: Icons.person_outline, label: 'Person'),
@@ -248,6 +407,12 @@ class SpendingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final balance = ledger.balance;
     final spent = Ledger.total(ledger.on(day));
+    final amountStyle = lettering(
+      39,
+      weight: FontWeight.w700,
+      color: Colors.white,
+      spacing: -1.7,
+    );
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       clipBehavior: Clip.antiAlias,
@@ -312,14 +477,11 @@ class SpendingCard extends StatelessWidget {
                     alignment: Alignment.centerLeft,
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
-                      child: Text(
-                        ledger.currency.format(balance ?? spent),
-                        style: lettering(
-                          39,
-                          weight: FontWeight.w700,
-                          color: Colors.white,
-                          spacing: -1.7,
-                        ),
+                      child: _MoneyCounter(
+                        amount: balance ?? spent,
+                        colorNegative: balance != null,
+                        currency: ledger.currency,
+                        style: amountStyle,
                       ),
                     ),
                   ),
@@ -333,8 +495,10 @@ class SpendingCard extends StatelessWidget {
                   spacing: 8,
                   children: [
                     if (balance != null)
-                      Text(
-                        'Spent today  ${ledger.currency.format(spent)}',
+                      _MoneyCounter(
+                        amount: spent,
+                        currency: ledger.currency,
+                        label: 'Spent today  ',
                         style: lettering(13, color: Colors.white),
                       ),
                     TextButton.icon(

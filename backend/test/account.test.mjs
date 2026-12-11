@@ -77,10 +77,22 @@ test('password recovery gives the same responses for missing accounts', async (t
   assert.deepEqual(await recover('check-verification-otp'), sent);
 });
 
-test('cloud validation supports both backup versions and rejects undecodable records', () => {
+test('cloud validation supports old backups and borrowed loans and rejects undecodable records', () => {
   const expense = { id: 'expense', category: 'food', note: 'Coffee', amount: 500, day: '2026-12-05', counted: false };
   assert.equal(validSnapshot(initial), true);
   assert.equal(validSnapshot(updated), true);
+  const loan = {
+    id: 'friend-loan', lender: 'Alex', amount: 100000,
+    borrowedOn: '2026-12-01', dueOn: '2027-01-31',
+    repayment: 'monthly', monthlyAmount: 20000, lateRate: 250, paid: false,
+  };
+  const withLoan = { ...JSON.parse(updated), version: 3, borrowedLoans: [loan] };
+  assert.equal(validSnapshot(JSON.stringify(withLoan)), true);
+  assert.equal(validSnapshot(JSON.stringify({ ...withLoan, version: 2 })), false);
+  assert.equal(validSnapshot(JSON.stringify({ ...withLoan, borrowedLoans: [loan, loan] })), false);
+  assert.equal(validSnapshot(JSON.stringify({
+    ...withLoan, borrowedLoans: [{ ...loan, dueOn: '2026-11-30' }],
+  })), false);
   assert.equal(validSnapshot(JSON.stringify({ ...JSON.parse(initial), expenses: [expense] })), true);
   assert.equal(validSnapshot(JSON.stringify({ ...JSON.parse(initial), expenses: [{ ...expense, amount: '500' }] })), false);
   assert.equal(validSnapshot(JSON.stringify({ ...JSON.parse(initial), expenses: Array(20001).fill(expense) })), false);
@@ -94,11 +106,24 @@ test('account API limits auth bodies and handles denied rate-limit decisions', a
     body: JSON.stringify({ email, password: 'test-password' }),
   }), config);
   assert.equal((await signIn('x'.repeat(8192), mockedEnv)).status, 413);
-  const denied = await signIn('sample@example.test', {
-    ...mockedEnv, AUTH_EMAIL_LIMIT: { limit: () => ({ success: false }) },
-  });
+  for (const email of [undefined, 'a@@example.test', 'a..b@example.test', 'a@example..test']) {
+    const invalid = await signIn(email, mockedEnv);
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).code, 'INVALID_EMAIL');
+  }
+  const keys = [];
+  const deniedEnv = {
+    ...mockedEnv,
+    AUTH_EMAIL_LIMIT: { limit: ({ key }) => {
+      keys.push(key);
+      return { success: false };
+    } },
+  };
+  const denied = await signIn('sample@example.test', deniedEnv);
   assert.equal(denied.status, 429);
   assert.equal(denied.headers.get('retry-after'), '60');
+  assert.equal((await signIn(' SAMPLE@example.test ', deniedEnv)).status, 429);
+  assert.equal(keys[0], keys[1]);
   assert.equal(upstream.mock.callCount(), 0);
 });
 

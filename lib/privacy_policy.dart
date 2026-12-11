@@ -5,7 +5,7 @@ const privacySections = [
         'Guest ledgers are stored in this app on your device or in this '
         'browser. Signing in stores your account name, email, and account '
         'ledger in Neon. Ledgers can contain transactions, balances, plans, '
-        'loan contacts, notes, custom images, and location pins you add. '
+        'loans and their terms, loan contacts, notes, custom images, and location pins you add. '
         'You can choose whether to copy guest records into an account.',
   ),
   (
@@ -28,8 +28,8 @@ const privacySections = [
   (
     title: 'Retention and deletion',
     text:
-        'Your cloud ledger is stored while your account exists. In Me, choose '
-        'Delete account and confirm with your password to remove the account '
+        'Your cloud ledger is stored while your account exists. In Me → Settings, choose '
+        'Delete account, enter your password, and type DELETE to remove the account '
         'and its cloud ledger. Deleted data can remain in recovery backups '
         'until the configured retention period expires. Guest data and files '
         'you exported are separate. Clear this site’s data in your browser or '

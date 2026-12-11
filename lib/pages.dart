@@ -429,7 +429,6 @@ class _LedgerPageState extends State<LedgerPage> {
           : widget.addCustomCategory;
       final textScaler = MediaQuery.textScalerOf(context);
       final scaledWidth = bounds.maxWidth * (14 / textScaler.scale(14));
-      final compactActionRow = add != null && scaledWidth < 430;
       final actionTextScale = textScaler.scale(13) / 13;
       final actionWidth = (90 * actionTextScale).clamp(
         0.0,
@@ -459,117 +458,205 @@ class _LedgerPageState extends State<LedgerPage> {
         for (final category in categories.skip(categoryCount))
           category: category.label,
       };
+      // Shared widths keep the indicator behind the active tab as it slides.
+      final scale = actionTextScale.clamp(.85, 2.5);
+      final compact = scaledWidth < 345;
+      final widths = <double>[
+        (compact ? 34 : 43) * scale,
+        (compact ? 89 : 101) * scale,
+        for (final category in visible.skip(2))
+          (category!.label.length * 7.5 + 22).clamp(60.0, 115.0) * scale,
+        (compact ? 63 : 99) * scale,
+      ];
+      final active = overflowSelected
+          ? widths.length - 1
+          : visible.indexOf(filter);
+      final start = widths
+          .take(active)
+          .fold(0.0, (total, width) => total + width);
+      final motion = MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 230);
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Flexible(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final category in visible)
-                    Padding(
-                      padding: EdgeInsets.only(right: compactActionRow ? 4 : 6),
-                      child: ChoiceChip(
-                        label: Text(category?.label ?? 'All'),
-                        labelPadding: compactActionRow
-                            ? const EdgeInsets.symmetric(horizontal: 4)
-                            : null,
-                        selected: !moneyOnly && filter == category,
-                        showCheckmark: false,
-                        onSelected: (_) => setFilter(category),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          PopupMenuButton<Object>(
-            tooltip: 'More categories',
-            position: PopupMenuPosition.under,
-            offset: const Offset(0, 4),
-            color: colors.surface,
-            surfaceTintColor: Colors.transparent,
-            elevation: 5,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(13),
-              side: BorderSide(color: colors.outlineVariant),
-            ),
-            borderRadius: BorderRadius.circular(8),
-            onSelected: (value) => value == _LedgerFilter.moneyIn
-                ? setFilter(null, cashInOnly: true)
-                : setFilter(value as Category),
-            itemBuilder: (_) => [
-              for (final option in overflowOptions.entries)
-                PopupMenuItem(
-                  value: option.key,
-                  child: Row(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerLow,
+                  border: Border.all(color: colors.outlineVariant),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(3),
+                  child: Stack(
+                    alignment: AlignmentDirectional.centerStart,
                     children: [
-                      Expanded(
-                        child: Text(
-                          option.value,
-                          style: lettering(14, color: colors.onSurface),
+                      AnimatedPositionedDirectional(
+                        start: start + 2,
+                        width: widths[active] - 4,
+                        top: 2,
+                        bottom: 2,
+                        duration: motion,
+                        curve: Curves.easeOutCubic,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: colors.primaryContainer,
+                            borderRadius: BorderRadius.circular(7),
+                          ),
                         ),
                       ),
-                      if (option.key == selectedOption) ...[
-                        const SizedBox(width: 8),
-                        Icon(Icons.check, size: 18, color: colors.primary),
-                      ],
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final (index, category) in visible.indexed)
+                            SizedBox(
+                              width: widths[index],
+                              child: Semantics(
+                                selected: active == index,
+                                child: SpringPress(
+                                  child: TextButton(
+                                    onPressed: () => setFilter(category),
+                                    style: TextButton.styleFrom(
+                                      minimumSize: const Size(0, 32),
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(7),
+                                      ),
+                                      foregroundColor: active == index
+                                          ? colors.primary
+                                          : colors.onSurfaceVariant,
+                                      textStyle: lettering(13),
+                                    ),
+                                    child: Text(
+                                      category?.label ?? 'All',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          SizedBox(
+                            width: widths.last,
+                            child: SpringPress(
+                              child: PopupMenuButton<Object>(
+                                tooltip: 'More categories',
+                                position: PopupMenuPosition.under,
+                                offset: const Offset(0, 4),
+                                color: colors.surface,
+                                surfaceTintColor: Colors.transparent,
+                                elevation: 5,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(13),
+                                  side: BorderSide(
+                                    color: colors.outlineVariant,
+                                  ),
+                                ),
+                                borderRadius: BorderRadius.circular(8),
+                                onSelected: (value) =>
+                                    value == _LedgerFilter.moneyIn
+                                    ? setFilter(null, cashInOnly: true)
+                                    : setFilter(value as Category),
+                                itemBuilder: (_) => [
+                                  for (final option in overflowOptions.entries)
+                                    PopupMenuItem(
+                                      value: option.key,
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              option.value,
+                                              style: lettering(
+                                                14,
+                                                color: colors.onSurface,
+                                              ),
+                                            ),
+                                          ),
+                                          if (option.key == selectedOption) ...[
+                                            const SizedBox(width: 8),
+                                            Icon(
+                                              Icons.check,
+                                              size: 18,
+                                              color: colors.primary,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                                child: Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 8,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        ConstrainedBox(
+                                          constraints: BoxConstraints(
+                                            maxWidth: widths.last - 38,
+                                          ),
+                                          child: Text(
+                                            overflowSelected
+                                                ? moneyOnly
+                                                      ? 'Money in'
+                                                      : filter!.label
+                                                : 'More',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: lettering(
+                                              13,
+                                              color: colors.onSurface,
+                                            ),
+                                          ),
+                                        ),
+                                        Icon(
+                                          Icons.keyboard_arrow_down_rounded,
+                                          color: colors.onSurfaceVariant,
+                                          size: 18,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
-                ),
-            ],
-            child: Ink(
-              decoration: BoxDecoration(
-                color: overflowSelected
-                    ? colors.primaryContainer
-                    : colors.surface,
-                border: Border.all(color: colors.outlineVariant),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: categoryCount == 3 ? 104 : 60,
-                      ),
-                      child: Text(
-                        overflowSelected
-                            ? moneyOnly
-                                  ? 'Money in'
-                                  : filter!.label
-                            : 'More',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: lettering(13, color: colors.onSurface),
-                      ),
-                    ),
-                    Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      color: colors.onSurfaceVariant,
-                      size: 18,
-                    ),
-                  ],
                 ),
               ),
             ),
           ),
           if (add != null) ...[
             const SizedBox(width: 8),
-            FilledButton(
-              onPressed: add,
-              style: FilledButton.styleFrom(
-                fixedSize: Size(actionWidth, 32 * actionTextScale),
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                textStyle: lettering(13, weight: FontWeight.w400),
-              ),
-              child: Text(
-                showsReceivables ? 'Add account' : 'Custom',
-                textAlign: TextAlign.center,
+            SpringPress(
+              child: FilledButton(
+                onPressed: add,
+                style: FilledButton.styleFrom(
+                  fixedSize: Size(actionWidth, 32 * actionTextScale),
+                  shape: showsReceivables
+                      ? null
+                      : RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  textStyle: lettering(13, weight: FontWeight.w400),
+                ),
+                child: Text(
+                  showsReceivables ? 'Add account' : 'Custom',
+                  textAlign: TextAlign.center,
+                ),
               ),
             ),
           ],

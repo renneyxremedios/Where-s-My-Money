@@ -1,6 +1,7 @@
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'borrowed_loan_page.dart';
 import 'currency.dart';
 import 'design.dart';
 import 'forms.dart';
@@ -14,9 +15,15 @@ class PlansPage extends StatelessWidget {
     required this.addIncome,
     required this.addExpense,
     required this.edit,
+    required this.today,
+    required this.addLoan,
+    required this.editLoan,
   });
 
   final Ledger ledger;
+  final DateTime today;
+  final VoidCallback addLoan;
+  final ValueChanged<BorrowedLoan> editLoan;
   final VoidCallback setBalance, addIncome, addExpense;
   final ValueChanged<PaymentSchedule> edit;
 
@@ -43,6 +50,11 @@ class PlansPage extends StatelessWidget {
               onPressed: addExpense,
               icon: const Icon(Icons.add),
               label: const Text('Add recurring expense'),
+            ),
+            OutlinedButton.icon(
+              onPressed: addLoan,
+              icon: const Icon(Icons.add),
+              label: const Text('Add loan'),
             ),
           ],
         ),
@@ -73,6 +85,7 @@ class PlansPage extends StatelessWidget {
           'No recurring expenses yet.',
           schedules.where((schedule) => !schedule.isIncome),
         ),
+        BorrowedLoansPanel(ledger: ledger, today: today, edit: editLoan),
         if (recentIncome.isNotEmpty)
           Panel(
             child: Column(
@@ -169,6 +182,7 @@ class _ItemDraft {
 
 class _PlanFormState extends State<PlanForm> {
   final form = GlobalKey<FormState>();
+  String? error;
   late String title = widget.existing?.title ?? '';
   late String incomeAmount = widget.existing == null
       ? ''
@@ -219,9 +233,7 @@ class _PlanFormState extends State<PlanForm> {
           ScheduleItem(item.name.trim(), parseAmount(item.price)!),
     ];
     if (expenseItems.fold(0, (sum, item) => sum + item.amount) > maxAmount) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('The total exceeds the expense limit.')),
-      );
+      setState(() => error = 'The total exceeds the expense limit.');
       return;
     }
     final old = widget.existing;
@@ -265,167 +277,137 @@ class _PlanFormState extends State<PlanForm> {
       (sum, item) => sum + (parseAmount(item.price) ?? 0),
     );
     final currency = widget.currency;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          isIncome
-              ? (isEditing ? 'Edit scheduled income' : 'Schedule income')
-              : (isEditing
-                    ? 'Edit recurring expense'
-                    : 'Add recurring expense'),
-        ),
-      ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Form(
-                key: form,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 14,
+    return DialogContent(
+      title: isIncome
+          ? (isEditing ? 'Edit scheduled income' : 'Schedule income')
+          : (isEditing ? 'Edit recurring expense' : 'Add recurring expense'),
+      child: Form(
+        key: form,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 14,
+          children: [
+            TextFormField(
+              initialValue: title,
+              onChanged: (value) => title = value,
+              maxLength: 50,
+              validator: requiredText,
+              decoration: InputDecoration(
+                labelText: 'Name',
+                hintText: isIncome ? 'e.g. Salary' : 'e.g. Groceries',
+                counterText: '',
+              ),
+            ),
+            DropdownButtonFormField<ScheduleFrequency>(
+              initialValue: frequency,
+              decoration: const InputDecoration(labelText: 'Repeat'),
+              items: [
+                for (final option in ScheduleFrequency.values)
+                  if (isIncome || option != ScheduleFrequency.once)
+                    DropdownMenuItem(value: option, child: Text(option.label)),
+              ],
+              onChanged: (value) => setState(() => frequency = value!),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.calendar_today_outlined),
+              title: Text(
+                isEditing
+                    ? 'Next date'
+                    : frequency == ScheduleFrequency.once
+                    ? 'Date'
+                    : 'First date',
+              ),
+              trailing: Text(DateFormat.yMMMd().format(date)),
+              onTap: selectDate,
+            ),
+            if (isIncome)
+              TextFormField(
+                initialValue: incomeAmount,
+                onChanged: (value) => incomeAmount = value,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                validator: validateAmount,
+                decoration: InputDecoration(
+                  labelText: 'Amount (${currency.code})',
+                ),
+              )
+            else ...[
+              DropdownButtonFormField<Category>(
+                initialValue: category,
+                decoration: const InputDecoration(labelText: 'Category'),
+                items: [
+                  for (final option in widget.categories)
+                    DropdownMenuItem(value: option, child: Text(option.label)),
+                ],
+                onChanged: (value) => setState(() => category = value!),
+              ),
+              Text(
+                'Expense items',
+                style: lettering(17, weight: FontWeight.bold),
+              ),
+              for (final item in items)
+                Row(
+                  key: ObjectKey(item),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 8,
                   children: [
-                    TextFormField(
-                      initialValue: title,
-                      onChanged: (value) => title = value,
-                      maxLength: 50,
-                      validator: requiredText,
-                      decoration: InputDecoration(
-                        labelText: 'Name',
-                        hintText: isIncome ? 'e.g. Salary' : 'e.g. Groceries',
-                        counterText: '',
+                    Expanded(
+                      child: TextFormField(
+                        initialValue: item.name,
+                        onChanged: (value) => item.name = value,
+                        maxLength: 60,
+                        validator: requiredText,
+                        decoration: const InputDecoration(
+                          labelText: 'Item',
+                          counterText: '',
+                        ),
                       ),
                     ),
-                    DropdownButtonFormField<ScheduleFrequency>(
-                      initialValue: frequency,
-                      decoration: const InputDecoration(labelText: 'Repeat'),
-                      items: [
-                        for (final option in ScheduleFrequency.values)
-                          if (isIncome || option != ScheduleFrequency.once)
-                            DropdownMenuItem(
-                              value: option,
-                              child: Text(option.label),
-                            ),
-                      ],
-                      onChanged: (value) => setState(() => frequency = value!),
-                    ),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.calendar_today_outlined),
-                      title: Text(
-                        isEditing
-                            ? 'Next date'
-                            : frequency == ScheduleFrequency.once
-                            ? 'Date'
-                            : 'First date',
-                      ),
-                      trailing: Text(DateFormat.yMMMd().format(date)),
-                      onTap: selectDate,
-                    ),
-                    if (isIncome)
-                      TextFormField(
-                        initialValue: incomeAmount,
-                        onChanged: (value) => incomeAmount = value,
+                    Expanded(
+                      child: TextFormField(
+                        initialValue: item.price,
+                        onChanged: (value) =>
+                            setState(() => item.price = value),
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
                         validator: validateAmount,
                         decoration: InputDecoration(
-                          labelText: 'Amount (${currency.code})',
+                          labelText: 'Cost (${currency.code})',
                         ),
-                      )
-                    else ...[
-                      DropdownButtonFormField<Category>(
-                        initialValue: category,
-                        decoration: const InputDecoration(
-                          labelText: 'Category',
-                        ),
-                        items: [
-                          for (final option in widget.categories)
-                            DropdownMenuItem(
-                              value: option,
-                              child: Text(option.label),
-                            ),
-                        ],
-                        onChanged: (value) => setState(() => category = value!),
                       ),
-                      Text(
-                        'Expense items',
-                        style: lettering(17, weight: FontWeight.bold),
-                      ),
-                      for (final item in items)
-                        Row(
-                          key: ObjectKey(item),
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          spacing: 8,
-                          children: [
-                            Expanded(
-                              child: TextFormField(
-                                initialValue: item.name,
-                                onChanged: (value) => item.name = value,
-                                maxLength: 60,
-                                validator: requiredText,
-                                decoration: const InputDecoration(
-                                  labelText: 'Item',
-                                  counterText: '',
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              child: TextFormField(
-                                initialValue: item.price,
-                                onChanged: (value) =>
-                                    setState(() => item.price = value),
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    ),
-                                validator: validateAmount,
-                                decoration: InputDecoration(
-                                  labelText: 'Cost (${currency.code})',
-                                ),
-                              ),
-                            ),
-                            if (items.length > 1)
-                              IconButton(
-                                tooltip: 'Remove item',
-                                onPressed: () =>
-                                    setState(() => items.remove(item)),
-                                icon: const Icon(Icons.remove_circle_outline),
-                              ),
-                          ],
-                        ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          TextButton.icon(
-                            onPressed: () =>
-                                setState(() => items.add(_ItemDraft())),
-                            icon: const Icon(Icons.add),
-                            label: const Text('Add item'),
-                          ),
-                          Flexible(
-                            child: Text('Total ${currency.format(total)}'),
-                          ),
-                        ],
-                      ),
-                    ],
-                    FilledButton(
-                      onPressed: save,
-                      child: const Text('Save plan'),
                     ),
-                    if (isEditing)
-                      TextButton(
-                        onPressed: delete,
-                        child: const Text('Delete plan'),
+                    if (items.length > 1)
+                      IconButton(
+                        tooltip: 'Remove item',
+                        onPressed: () => setState(() => items.remove(item)),
+                        icon: const Icon(Icons.remove_circle_outline),
                       ),
                   ],
                 ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => setState(() => items.add(_ItemDraft())),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add item'),
+                  ),
+                  Flexible(child: Text('Total ${currency.format(total)}')),
+                ],
               ),
-            ),
-          ),
+            ],
+            if (error case final message?)
+              Text(
+                message,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            FilledButton(onPressed: save, child: const Text('Save plan')),
+            if (isEditing)
+              TextButton(onPressed: delete, child: const Text('Delete plan')),
+          ],
         ),
       ),
     );

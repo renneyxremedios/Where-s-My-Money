@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:intl/intl.dart';
 import 'package:wheres_my_money/account_api.dart';
 import 'package:wheres_my_money/currency.dart';
 import 'package:wheres_my_money/design.dart';
@@ -186,7 +187,36 @@ void main() {
       await tester.tap(find.text('Me'));
       await tester.pumpAndSettle();
       expect(find.text('user@example.test'), findsOneWidget);
+      final signOut = find.widgetWithText(ListTile, 'Sign out');
+      expect(
+        find.descendant(of: find.byType(Panel), matching: signOut),
+        findsOneWidget,
+      );
+      expect(
+        tester.getTopLeft(signOut).dy,
+        greaterThan(tester.getBottomLeft(find.text('Privacy policy')).dy),
+      );
+      final row = tester.widget<ListTile>(signOut);
+      expect(
+        row.textColor,
+        Theme.of(tester.element(signOut)).colorScheme.error,
+      );
+      expect(row.tileColor, isNull);
       await tester.tap(find.text('Sign out'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign out?'), findsOneWidget);
+      expect(signedIn, isTrue);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(signedIn, isTrue);
+      await tester.tap(find.text('Sign out'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, 'Sign out'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
       expect(find.text('Continue as guest'), findsOneWidget);
@@ -227,7 +257,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete account'));
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    final settings = find.byType(Dialog);
+    final deleteSetting = find.descendant(
+      of: settings,
+      matching: find.text('Delete account'),
+    );
+    await tester.ensureVisible(deleteSetting);
+    await tester.tap(deleteSetting);
     await tester.pumpAndSettle();
     final dialog = find.byType(AlertDialog);
     final confirm = find.descendant(
@@ -237,9 +275,18 @@ void main() {
     expect(tester.widget<TextButton>(confirm).onPressed, isNull);
     expect(deletionRequests, 0);
     await tester.enterText(
-      find.descendant(of: dialog, matching: find.byType(TextField)),
+      find.widgetWithText(TextField, 'Current password'),
       'test-password',
     );
+    final typedConfirmation = find.widgetWithText(
+      TextField,
+      'Type DELETE to confirm',
+    );
+    await tester.enterText(typedConfirmation, 'delete');
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextButton>(confirm).onPressed, isNull);
+    expect(deletionRequests, 0);
+    await tester.enterText(typedConfirmation, 'DELETE');
     await tester.pumpAndSettle();
     expect(tester.widget<TextButton>(confirm).onPressed, isNotNull);
     await tester.tap(confirm);
@@ -389,25 +436,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(Ledger.decode(data!).additions.single.moneyType, 'Travel wallet');
     await tester.tap(find.text('Money breakdown'));
-    await tester.pump();
-    final topSlide = find
-        .ancestor(
-          of: find.text('Total money added by type'),
-          matching: find.byType(SlideTransition),
-        )
-        .first;
-    expect(
-      tester.widget<SlideTransition>(topSlide).position.value.dy,
-      lessThan(0),
-    );
     await tester.pumpAndSettle();
-    expect(
-      tester.getTopLeft(find.text('Total money added by type')).dy,
-      lessThan(110),
-    );
+    final dialog = find.byType(Dialog);
+    expect(tester.getCenter(dialog), tester.getCenter(find.byType(Scaffold)));
+    expect(find.text('Total money added by type'), findsOneWidget);
     expect(find.text('Cash'), findsOneWidget);
     expect(find.text('Travel wallet'), findsOneWidget);
-    expect(find.text('₱25'), findsOneWidget);
+    expect(find.text('₱25'), findsNWidgets(2));
+    final addition = Ledger.decode(data!).additions.single;
+    final day = DateFormat.yMMMd().format(DateTime.parse(addition.day));
+    expect(
+      find.text('$day · ${addition.time} · Travel wallet'),
+      findsOneWidget,
+    );
+    expect(find.text('Date not recorded · Cash'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -785,15 +827,18 @@ void main() {
     }
 
     await tap(find.text('Ledger'));
-    expect(find.byType(ChoiceChip), findsNWidgets(2));
+    expect(find.text('All'), findsOneWidget);
+    expect(find.text('Food'), findsNothing);
     final more = find.byTooltip('More categories');
     expect(
-      tester.getCenter(find.widgetWithText(ChoiceChip, 'Receivables')).dy,
+      tester.getCenter(find.widgetWithText(TextButton, 'Receivables')).dy,
       closeTo(tester.getCenter(more).dy, 1),
     );
     tester.view.physicalSize = const Size(706, 844);
     await tester.pumpAndSettle();
-    expect(find.byType(ChoiceChip), findsNWidgets(5));
+    for (final label in ['Food', 'Transport', 'Shopping']) {
+      expect(find.widgetWithText(TextButton, label), findsOneWidget);
+    }
     tester.view.physicalSize = const Size(390, 844);
     await tester.pumpAndSettle();
     expect(find.text('Books'), findsNothing);
@@ -818,6 +863,8 @@ void main() {
     await tap(find.text('Receivables'));
     await tap(addAccount);
     await tester.enterText(find.byType(TextFormField).first, 'Alex');
+    expect(find.byTooltip('Pets'), findsNothing);
+    await tap(find.byTooltip('Show more icons'));
     await tap(find.byTooltip('Pets'));
     await tap(find.text('Save account'));
     expect(
@@ -834,8 +881,13 @@ void main() {
     }) async {
       await tap(find.text(kind));
       expect(find.text('Category'), findsNothing);
-      await tap(find.byType(DropdownButton<String>).first);
-      await tap(find.text('Alex').last);
+      await tap(find.byKey(const Key('receivable-person')));
+      await tap(
+        find.descendant(
+          of: find.byType(DialogContent),
+          matching: find.widgetWithText(ListTile, 'Alex'),
+        ),
+      );
       if (loanLabel != null) {
         await tap(find.byKey(const Key('receivable-loan')));
         await tap(find.text(loanLabel).last);
@@ -1336,6 +1388,79 @@ void main() {
     expect(afterDelete.balance, 112500);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'Borrowed loans preserve their terms without posting to the ledger',
+    (tester) async {
+      String? data = const Ledger(funds: 20000).encode();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TrackerHome(
+            read: () async => data,
+            write: (previous, next) async {
+              expect(previous, data);
+              data = next;
+              return true;
+            },
+          ),
+        ),
+      );
+      await openTracker(tester);
+
+      Future<void> tap(String label) async {
+        final target = find.text(label).last;
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('Plans');
+      await tap('Add loan');
+      expect(find.byType(Dialog), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Lender'),
+        'Alex',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Amount borrowed (PHP)'),
+        '1000',
+      );
+      await tap('One-time');
+      await tap('Monthly');
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Monthly payment (PHP, optional)'),
+        '200',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Late interest (%, optional)'),
+        '2.50',
+      );
+      await tap('Final due date');
+      await tap('OK');
+      await tap('Save loan');
+
+      final restored = Ledger.decode(data!, cloudLimits: true);
+      expect(jsonDecode(data!)['version'], 3);
+      final loan = restored.borrowedLoans.single;
+      expect(loan.lender, 'Alex');
+      expect(loan.repayment, LoanRepayment.monthly);
+      expect(loan.monthlyAmount, 20000);
+      expect(loan.lateFee, 2500);
+      expect(loan.isOverdue(loan.dueOn), isFalse);
+      expect(
+        loan.isOverdue(
+          DateTime(loan.dueOn.year, loan.dueOn.month, loan.dueOn.day + 1),
+        ),
+        isTrue,
+      );
+      expect(restored.balance, 20000);
+      await tap('Alex');
+      await tap('Paid in full');
+      await tap('Save loan');
+      expect(Ledger.decode(data!).borrowedLoans.single.paid, isTrue);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'Opening a ledger catches up due income across concurrent loads',

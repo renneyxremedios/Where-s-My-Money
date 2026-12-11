@@ -9,7 +9,7 @@ import 'ledger.dart';
 import 'design.dart';
 import 'expense_location.dart';
 
-bool get useFullScreenEntry =>
+bool get usesWebAmountKeypad =>
     kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
 class CurrencyPicker extends StatelessWidget {
@@ -107,7 +107,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
       widget.quick && widget.initialCategory == Category.receivables;
   bool get enterReceivableName =>
       quickReceivable && isCashOut && personId == null;
-  late bool keypadOpen = useFullScreenEntry;
+  late bool keypadOpen = usesWebAmountKeypad;
   late final amount = TextEditingController(
     text: widget.credit != null
         ? inputAmount(widget.credit!.amount)
@@ -168,7 +168,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    if (useFullScreenEntry) {
+    if (usesWebAmountKeypad) {
       WidgetsBinding.instance.addObserver(this);
       noteFocus.addListener(hideKeypadForText);
       placeFocus.addListener(hideKeypadForText);
@@ -201,7 +201,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    if (useFullScreenEntry) WidgetsBinding.instance.removeObserver(this);
+    if (usesWebAmountKeypad) WidgetsBinding.instance.removeObserver(this);
     noteFocus.dispose();
     placeFocus.dispose();
     nameFocus.dispose();
@@ -265,7 +265,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
     if (findingLocation) return;
     final text = amount.text;
     final cents = parseAmount(
-      useFullScreenEntry && text.endsWith('.')
+      usesWebAmountKeypad && text.endsWith('.')
           ? text.substring(0, text.length - 1)
           : text,
     );
@@ -275,7 +275,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
             ? 'Enter a valid amount, including zero.'
             : 'Enter an amount greater than zero (up to 2 decimal places).';
       });
-      if (useFullScreenEntry) openKeypad();
+      if (usesWebAmountKeypad) openKeypad();
       return;
     }
     if (widget.fundsTitle != null) {
@@ -411,7 +411,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
     textCapitalization: TextCapitalization.words,
     textInputAction: TextInputAction.next,
     onSubmitted: (_) =>
-        useFullScreenEntry ? openKeypad() : amountFocus.requestFocus(),
+        usesWebAmountKeypad ? openKeypad() : amountFocus.requestFocus(),
     onChanged: (value) => selectPerson(matchingPeople(value).singleOrNull?.id),
     decoration: InputDecoration(
       labelText: 'Person',
@@ -419,57 +419,90 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
       errorText: personError,
       errorMaxLines: 2,
       counterText: '',
-      suffixIcon: PopupMenuButton<ReceivablePerson>(
+      suffixIcon: IconButton(
         key: const Key('receivable-person'),
         tooltip: widget.receivablePeople.isEmpty
             ? 'No saved people'
             : 'Choose a saved person',
-        enabled: widget.receivablePeople.isNotEmpty,
-        icon: const Icon(Icons.arrow_drop_down),
-        onSelected: (person) {
-          personName.value = TextEditingValue(
-            text: person.name,
-            selection: TextSelection.collapsed(offset: person.name.length),
-          );
-          selectPerson(person.id);
-        },
-        itemBuilder: (_) => [
-          for (final person in widget.receivablePeople)
-            PopupMenuItem(value: person, child: Text(person.name)),
-        ],
+        icon: const Icon(Icons.keyboard_arrow_down_rounded),
+        onPressed: widget.receivablePeople.isEmpty ? null : choosePerson,
       ),
     ),
   );
 
-  Widget personEntry() => InputDecorator(
-    decoration: InputDecoration(labelText: 'Person', errorText: personError),
-    child: DropdownButtonHideUnderline(
-      child: DropdownButton<String>(
-        key: const Key('receivable-person'),
-        value: personId,
-        isDense: true,
-        isExpanded: true,
-        hint: const Text('Choose a person'),
-        disabledHint: const Text('No saved people'),
-        items: [
-          for (final person in widget.receivablePeople)
-            DropdownMenuItem(
-              value: person.id,
-              child: Row(
-                children: [
-                  CategoryIcon(person.appearance, size: 24),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(person.name, overflow: TextOverflow.ellipsis),
+  Future<void> choosePerson() async {
+    FocusScope.of(context).unfocus();
+    final selected = await showDialog<ReceivablePerson>(
+      context: context,
+      builder: (context) => Dialog(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: SizedBox(
+          width: 420,
+          child: DialogContent(
+            title: 'Choose a person',
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final person in widget.receivablePeople)
+                  ListTile(
+                    leading: CategoryIcon(person.appearance, size: 32),
+                    title: Text(person.name),
+                    selected: person.id == personId,
+                    trailing: person.id == personId
+                        ? const Icon(Icons.check)
+                        : null,
+                    onTap: () => Navigator.pop(context, person),
                   ),
-                ],
-              ),
+              ],
             ),
-        ],
-        onChanged: selectPerson,
+          ),
+        ),
       ),
-    ),
-  );
+    );
+    if (!mounted || selected == null) return;
+    personName.value = TextEditingValue(
+      text: selected.name,
+      selection: TextSelection.collapsed(offset: selected.name.length),
+    );
+    selectPerson(selected.id);
+  }
+
+  Widget personEntry() {
+    final selected = widget.receivablePeople
+        .where((person) => person.id == personId)
+        .firstOrNull;
+    final canChoose = widget.receivablePeople.isNotEmpty;
+    return Semantics(
+      button: true,
+      child: InkWell(
+        key: const Key('receivable-person'),
+        borderRadius: BorderRadius.circular(13),
+        onTap: canChoose ? choosePerson : null,
+        child: InputDecorator(
+          decoration: InputDecoration(
+            labelText: 'Person',
+            errorText: personError,
+            enabled: canChoose,
+          ),
+          child: Row(
+            children: [
+              if (selected != null) ...[
+                CategoryIcon(selected.appearance, size: 24),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: Text(
+                  selected?.name ??
+                      (canChoose ? 'Choose a person' : 'No saved people'),
+                ),
+              ),
+              const Icon(Icons.keyboard_arrow_down_rounded),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget loanEntry() {
     final loans = widget.receivableLoans!(personId!)
@@ -588,7 +621,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
       counterText: '',
     ),
     textInputAction: TextInputAction.done,
-    onSubmitted: useFullScreenEntry && !widget.quick
+    onSubmitted: usesWebAmountKeypad && !widget.quick
         ? (_) => openKeypad()
         : null,
   );
@@ -759,7 +792,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
   Widget amountEntry() {
     final label = 'Amount (${widget.currency.code})';
     final prefix = widget.currency.prefix.trimRight();
-    if (!useFullScreenEntry) {
+    if (!usesWebAmountKeypad) {
       return TextField(
         key: const Key('amount'),
         controller: amount,
@@ -848,272 +881,245 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
             : widget.expense == null
             ? type.label
             : 'Edit expense');
-    return Padding(
-      padding: EdgeInsets.only(
-        bottom: useFullScreenEntry
-            ? 0
-            : MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(22, 12, 22, 22),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(24, 14, 24, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
             children: [
-              if (!useFullScreenEntry && isTransaction)
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: colors.outlineVariant,
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      title,
-                      style: lettering(24, weight: FontWeight.bold),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Close',
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-              if (widget.fundsTitle != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    widget.allowZero
-                        ? 'Enter what you have now. Earlier expenses are already accounted for.'
-                        : 'This amount will be added to your available money.',
-                    style: lettering(
-                      14,
-                      color: colors.onSurfaceVariant,
-                      weight: FontWeight.w400,
-                    ),
-                  ),
-                ),
-              if (hasCategory && category != Category.receivables) ...[
-                const SizedBox(height: 20),
-                if (widget.quick)
-                  LayoutBuilder(
-                    builder: (context, bounds) => Wrap(
-                      spacing: 12,
-                      runSpacing: 12,
-                      children: [
-                        categoryEntry(),
-                        SizedBox(
-                          width:
-                              (bounds.maxWidth < 270
-                                      ? bounds.maxWidth
-                                      : bounds.maxWidth - 112)
-                                  .clamp(0.0, 245.0),
-                          child: transactionTypeEntry(),
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  categoryEntry(),
-              ],
-              if (quickReceivable) ...[
-                const SizedBox(height: 12),
-                transactionTypeEntry(),
-              ],
-              if (category == Category.receivables) ...[
-                const SizedBox(height: 14),
-                if (quickReceivable) editablePersonEntry() else personEntry(),
-                if (!isCashOut && personId != null) ...[
-                  const SizedBox(height: 14),
-                  loanEntry(),
-                ],
-              ],
-              const SizedBox(height: 18),
-              amountEntry(),
-              if (!widget.quick && widget.moneyTypes != null) ...[
-                const SizedBox(height: 16),
-                moneyTypeEntry(),
-              ],
-              if (!widget.quick && isTransaction) ...[
-                const SizedBox(height: 12),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.calendar_today_outlined, size: 20),
-                  title: const Text('Date'),
-                  trailing: Text(
-                    day == dayOf(DateTime.now())
-                        ? 'Today'
-                        : DateFormat.yMMMd().format(day),
-                  ),
-                  onTap: () async {
-                    final selected = await showDatePicker(
-                      context: context,
-                      initialDate: day,
-                      firstDate: DateTime(1900),
-                      lastDate: dayOf(DateTime.now()).isAfter(day)
-                          ? DateTime.now()
-                          : day,
-                    );
-                    if (selected != null && mounted) {
-                      setState(() => day = selected);
-                    }
-                  },
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.access_time_rounded, size: 20),
-                  title: const Text('Time'),
-                  trailing: Text(time ?? 'Not recorded'),
-                  onTap: () async {
-                    FocusScope.of(context).unfocus();
-                    final initial = time == null
-                        ? DateTime.now()
-                        : DateTime.parse('2000-01-01T$time');
-                    final selected = await showTimePicker(
-                      context: context,
-                      initialTime: TimeOfDay.fromDateTime(initial),
-                    );
-                    if (selected != null && mounted) {
-                      setState(
-                        () => time = timeKey(
-                          DateTime(2000, 1, 1, selected.hour, selected.minute),
-                        ),
-                      );
-                    }
-                  },
-                ),
-                if (hasCategory) ...[
-                  if (location case final pin?) ...[
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.location_on_outlined),
-                      title: const Text('Pinned location'),
-                      subtitle: Text(pin.coordinates),
-                      trailing: IconButton(
-                        tooltip: 'Remove pin',
-                        icon: const Icon(Icons.close_rounded),
-                        onPressed: () => setState(() {
-                          location = null;
-                          placeName.clear();
-                        }),
-                      ),
-                    ),
-                    TextField(
-                      controller: placeName,
-                      focusNode: placeFocus,
-                      maxLength: 120,
-                      decoration: const InputDecoration(
-                        labelText: 'Place name (optional)',
-                        hintText: 'e.g. Saturday market',
-                        counterText: '',
-                      ),
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: useFullScreenEntry
-                          ? (_) => openKeypad()
-                          : null,
-                    ),
-                  ] else
-                    Semantics(
-                      button: true,
-                      enabled: !findingLocation,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(13),
-                        onTap: findingLocation ? null : pinLocation,
-                        child: InputDecorator(
-                          decoration: const InputDecoration(
-                            prefixIcon: Icon(
-                              Icons.my_location_outlined,
-                              size: 20,
-                            ),
-                          ),
-                          child: Text(
-                            findingLocation
-                                ? 'Finding your location…'
-                                : 'Use current location',
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (locationError != null)
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        locationError!,
-                        style: TextStyle(color: colors.error),
-                      ),
-                    ),
-                ],
-              ],
-              if (isTransaction) ...[const SizedBox(height: 16), noteEntry()],
-              if (transactionError case final message?) ...[
-                const SizedBox(height: 12),
-                Semantics(
-                  liveRegion: true,
-                  child: Text(message, style: TextStyle(color: colors.error)),
-                ),
-              ],
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: findingLocation ? null : save,
-                  child: Text(
-                    widget.credit != null
-                        ? 'Save changes'
-                        : quickReceivable
-                        ? isCashOut
-                              ? 'Save receivable'
-                              : 'Save repayment'
-                        : isTransaction
-                        ? isCashOut
-                              ? 'Save expense'
-                              : 'Save Cash In'
-                        : widget.allowZero
-                        ? 'Set balance'
-                        : 'Add money',
-                  ),
+              Expanded(
+                child: Text(
+                  title,
+                  style: lettering(24, weight: FontWeight.bold),
                 ),
               ),
-              if (widget.expense != null || widget.credit != null) ...[
-                const SizedBox(height: 12),
-                Center(
-                  child: TextButton.icon(
-                    icon: const Icon(Icons.delete_outline, size: 17),
-                    label: Text(
-                      widget.credit != null
-                          ? 'Delete money entry'
-                          : 'Delete expense',
-                    ),
-                    style: TextButton.styleFrom(foregroundColor: colors.error),
-                    onPressed: () async {
-                      final ok = await confirm(
-                        context,
-                        widget.credit != null
-                            ? 'Delete this money entry?'
-                            : 'Delete this expense?',
-                        'The entry will be removed and your balance will be updated.',
-                        'Delete',
-                      );
-                      if (ok && context.mounted) {
-                        Navigator.pop(context, 'delete');
-                      }
-                    },
-                  ),
-                ),
-              ],
+              IconButton(
+                tooltip: 'Close',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close_rounded),
+              ),
             ],
           ),
-        ),
+          if (widget.fundsTitle != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                widget.allowZero
+                    ? 'Enter what you have now. Earlier expenses are already accounted for.'
+                    : 'This amount will be added to your available money.',
+                style: lettering(
+                  14,
+                  color: colors.onSurfaceVariant,
+                  weight: FontWeight.w400,
+                ),
+              ),
+            ),
+          if (hasCategory && category != Category.receivables) ...[
+            const SizedBox(height: 20),
+            if (widget.quick)
+              LayoutBuilder(
+                builder: (context, bounds) => Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    categoryEntry(),
+                    SizedBox(
+                      width:
+                          (bounds.maxWidth < 270
+                                  ? bounds.maxWidth
+                                  : bounds.maxWidth - 112)
+                              .clamp(0.0, 245.0),
+                      child: transactionTypeEntry(),
+                    ),
+                  ],
+                ),
+              )
+            else
+              categoryEntry(),
+          ],
+          if (quickReceivable) ...[
+            const SizedBox(height: 12),
+            transactionTypeEntry(),
+          ],
+          if (category == Category.receivables) ...[
+            const SizedBox(height: 14),
+            if (quickReceivable) editablePersonEntry() else personEntry(),
+            if (!isCashOut && personId != null) ...[
+              const SizedBox(height: 14),
+              loanEntry(),
+            ],
+          ],
+          const SizedBox(height: 18),
+          amountEntry(),
+          if (!widget.quick && widget.moneyTypes != null) ...[
+            const SizedBox(height: 16),
+            moneyTypeEntry(),
+          ],
+          if (!widget.quick && isTransaction) ...[
+            const SizedBox(height: 12),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.calendar_today_outlined, size: 20),
+              title: const Text('Date'),
+              trailing: Text(
+                day == dayOf(DateTime.now())
+                    ? 'Today'
+                    : DateFormat.yMMMd().format(day),
+              ),
+              onTap: () async {
+                final selected = await showDatePicker(
+                  context: context,
+                  initialDate: day,
+                  firstDate: DateTime(1900),
+                  lastDate: dayOf(DateTime.now()).isAfter(day)
+                      ? DateTime.now()
+                      : day,
+                );
+                if (selected != null && mounted) {
+                  setState(() => day = selected);
+                }
+              },
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.access_time_rounded, size: 20),
+              title: const Text('Time'),
+              trailing: Text(time ?? 'Not recorded'),
+              onTap: () async {
+                FocusScope.of(context).unfocus();
+                final initial = time == null
+                    ? DateTime.now()
+                    : DateTime.parse('2000-01-01T$time');
+                final selected = await showTimePicker(
+                  context: context,
+                  initialTime: TimeOfDay.fromDateTime(initial),
+                );
+                if (selected != null && mounted) {
+                  setState(
+                    () => time = timeKey(
+                      DateTime(2000, 1, 1, selected.hour, selected.minute),
+                    ),
+                  );
+                }
+              },
+            ),
+            if (hasCategory) ...[
+              if (location case final pin?) ...[
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.location_on_outlined),
+                  title: const Text('Pinned location'),
+                  subtitle: Text(pin.coordinates),
+                  trailing: IconButton(
+                    tooltip: 'Remove pin',
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => setState(() {
+                      location = null;
+                      placeName.clear();
+                    }),
+                  ),
+                ),
+                TextField(
+                  controller: placeName,
+                  focusNode: placeFocus,
+                  maxLength: 120,
+                  decoration: const InputDecoration(
+                    labelText: 'Place name (optional)',
+                    hintText: 'e.g. Saturday market',
+                    counterText: '',
+                  ),
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: usesWebAmountKeypad ? (_) => openKeypad() : null,
+                ),
+              ] else
+                Semantics(
+                  button: true,
+                  enabled: !findingLocation,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(13),
+                    onTap: findingLocation ? null : pinLocation,
+                    child: InputDecorator(
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.my_location_outlined, size: 20),
+                      ),
+                      child: Text(
+                        findingLocation
+                            ? 'Finding your location…'
+                            : 'Use current location',
+                      ),
+                    ),
+                  ),
+                ),
+              if (locationError != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    locationError!,
+                    style: TextStyle(color: colors.error),
+                  ),
+                ),
+            ],
+          ],
+          if (isTransaction) ...[const SizedBox(height: 16), noteEntry()],
+          if (transactionError case final message?) ...[
+            const SizedBox(height: 12),
+            Semantics(
+              liveRegion: true,
+              child: Text(message, style: TextStyle(color: colors.error)),
+            ),
+          ],
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: findingLocation ? null : save,
+              child: Text(
+                widget.credit != null
+                    ? 'Save changes'
+                    : quickReceivable
+                    ? isCashOut
+                          ? 'Save receivable'
+                          : 'Save repayment'
+                    : isTransaction
+                    ? isCashOut
+                          ? 'Save expense'
+                          : 'Save Cash In'
+                    : widget.allowZero
+                    ? 'Set balance'
+                    : 'Add money',
+              ),
+            ),
+          ),
+          if (widget.expense != null || widget.credit != null) ...[
+            const SizedBox(height: 12),
+            Center(
+              child: TextButton.icon(
+                icon: const Icon(Icons.delete_outline, size: 17),
+                label: Text(
+                  widget.credit != null
+                      ? 'Delete money entry'
+                      : 'Delete expense',
+                ),
+                style: TextButton.styleFrom(foregroundColor: colors.error),
+                onPressed: () async {
+                  final ok = await confirm(
+                    context,
+                    widget.credit != null
+                        ? 'Delete this money entry?'
+                        : 'Delete this expense?',
+                    'The entry will be removed and your balance will be updated.',
+                    'Delete',
+                  );
+                  if (ok && context.mounted) {
+                    Navigator.pop(context, 'delete');
+                  }
+                },
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

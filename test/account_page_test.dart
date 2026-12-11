@@ -33,6 +33,34 @@ Future<void> tap(WidgetTester tester, Finder target) async {
 }
 
 void main() {
+  testWidgets('Sign-up rates new passwords and rejects malformed email', (
+    tester,
+  ) async {
+    var requests = 0;
+    await openAccountPage(tester, (_) async {
+      requests++;
+      return http.Response('{}', 200);
+    });
+    await tap(tester, find.text('Create account'));
+    await tester.enterText(field('Name'), 'Preview user');
+    await tester.enterText(field('Email'), 'a@@example.test');
+    final password = field('Password');
+    final confirm = field('Confirm password');
+    for (final (value, tier) in [
+      ('short', 'Weak'),
+      ('cobalt-wave', 'Moderate'),
+      ('orchard river violet comet', 'Strong'),
+    ]) {
+      await tester.enterText(password, value);
+      await tester.pump();
+      expect(find.text('Password strength: $tier'), findsOneWidget);
+    }
+    await tester.enterText(confirm, 'orchard river violet comet');
+    await tap(tester, find.widgetWithText(FilledButton, 'Create account'));
+    expect(find.text('Enter a valid email.'), findsOneWidget);
+    expect(requests, 0);
+  });
+
   testWidgets('The account card is centered in a phone-sized viewport', (
     tester,
   ) async {
@@ -126,6 +154,12 @@ void main() {
   testWidgets('Reset code resends wait one, two, three, then four minutes', (
     tester,
   ) async {
+    // Keep elapsed test time under explicit control while checking countdowns.
+    final dispatcher = tester.binding.platformDispatcher;
+    dispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
+    addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
     final sentTo = <String>[];
     await openAccountPage(tester, (request) async {
       expect(request.url.pathSegments.last, 'request-password-reset');

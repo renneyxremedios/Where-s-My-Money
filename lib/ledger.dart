@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'currency.dart';
 
 part 'receivables.dart';
+part 'borrowed_loans.dart';
 
 enum CategorySymbol {
   person,
@@ -481,6 +482,7 @@ class Ledger {
     this.additions = const [],
     this.customCategories = const [],
     this.receivablePeople = const [],
+    this.borrowedLoans = const [],
   });
   final LedgerCurrency currency;
   // Opening balance plus top-ups, in hundredths of the ledger currency.
@@ -492,6 +494,7 @@ class Ledger {
   final List<IncomeCredit> additions;
   final List<Category> customCategories;
   final List<ReceivablePerson> receivablePeople;
+  final List<BorrowedLoan> borrowedLoans;
   List<String> get moneyTypes => {
     for (final type in standardMoneyTypes) type.toLowerCase(): type,
     for (final type in [
@@ -565,6 +568,7 @@ class Ledger {
     List<IncomeCredit>? additions,
     List<Category>? customCategories,
     List<ReceivablePerson>? receivablePeople,
+    List<BorrowedLoan>? borrowedLoans,
   }) => Ledger(
     currency: currency ?? this.currency,
     funds: funds ?? this.funds,
@@ -574,6 +578,7 @@ class Ledger {
     additions: additions ?? this.additions,
     customCategories: customCategories ?? this.customCategories,
     receivablePeople: receivablePeople ?? this.receivablePeople,
+    borrowedLoans: borrowedLoans ?? this.borrowedLoans,
   );
 
   Ledger withCurrency(LedgerCurrency currency) => _copy(currency: currency);
@@ -727,11 +732,31 @@ class Ledger {
     );
   }
 
+  Ledger withBorrowedLoan(BorrowedLoan loan) {
+    loan.validate();
+    return _copy(
+      borrowedLoans: [
+        ...borrowedLoans.where((saved) => saved.id != loan.id),
+        loan,
+      ],
+    );
+  }
+
+  Ledger withoutBorrowedLoan(String id) => _copy(
+    borrowedLoans: borrowedLoans.where((loan) => loan.id != id).toList(),
+  );
+
   String encode() => jsonEncode({
-    'version': schedules.isEmpty && income.isEmpty ? 1 : 2,
+    'version': borrowedLoans.isNotEmpty
+        ? 3
+        : schedules.isEmpty && income.isEmpty
+        ? 1
+        : 2,
     'currency': currency.code,
     'funds': funds,
     'expenses': entries.map((e) => e.toJson()).toList(),
+    if (borrowedLoans.isNotEmpty)
+      'borrowedLoans': borrowedLoans.map((loan) => loan.toJson()).toList(),
     if (schedules.isNotEmpty)
       'schedules': schedules.map((schedule) => schedule.toJson()).toList(),
     if (income.isNotEmpty)
@@ -748,11 +773,19 @@ class Ledger {
   static Ledger decode(String raw, {bool cloudLimits = false}) {
     final m = jsonDecode(raw);
     if (m is! Map<String, dynamic> ||
-        (m['version'] != 1 && m['version'] != 2) ||
+        !const [1, 2, 3].contains(m['version']) ||
         !m.containsKey('funds')) {
       throw const FormatException('Unsupported backup');
     }
     if (cloudLimits) _checkCloudRecordLimits(m);
+    final borrowedLoans = ((m['borrowedLoans'] ?? const []) as List)
+        .map((item) => BorrowedLoan.decode(item as Map<String, dynamic>))
+        .toList();
+    if (borrowedLoans.isNotEmpty && m['version'] != 3 ||
+        borrowedLoans.map((loan) => loan.id).toSet().length !=
+            borrowedLoans.length) {
+      throw const FormatException('Invalid borrowed loans');
+    }
     final currency = LedgerCurrency.fromCode(m['currency']);
     final funds = m['funds'];
     if (funds != null &&
@@ -815,6 +848,7 @@ class Ledger {
       additions: additions,
       customCategories: customCategories,
       receivablePeople: people,
+      borrowedLoans: borrowedLoans,
     )._checkReceivables();
   }
 
@@ -828,6 +862,7 @@ class Ledger {
       'customCategories',
       'receivablePeople',
       'schedules',
+      'borrowedLoans',
     ]) {
       final records = (ledger[key] ?? const []) as List;
       if (key == 'receivablePeople' && records.length > 500) {

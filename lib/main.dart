@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'currency.dart';
 import 'account_api.dart';
 import 'account_page.dart';
+import 'borrowed_loan_page.dart';
 import 'category_form.dart';
 import 'design.dart';
 import 'device_preview.dart';
@@ -306,47 +307,13 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     }
   }
 
-  Future<T?> sheet<T>(Widget body) => showModalBottomSheet<T>(
+  Future<T?> showWindow<T>(Widget body) => showDialog<T>(
     context: context,
-    useSafeArea: true,
-    isScrollControlled: true,
-    constraints: const BoxConstraints(maxWidth: 520),
-    builder: (_) => body,
+    builder: (_) => Dialog(
+      constraints: const BoxConstraints(maxWidth: 520),
+      child: SizedBox(width: 520, child: body),
+    ),
   );
-
-  Future<T?> entry<T>(EntryForm form, {bool centered = false}) {
-    if (!useFullScreenEntry) {
-      if (!centered) return sheet<T>(form);
-      return showDialog<T>(
-        context: context,
-        builder: (_) => Dialog(
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 24,
-          ),
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: form,
-        ),
-      );
-    }
-    return Navigator.of(context).push<T>(
-      MaterialPageRoute<T>(
-        fullscreenDialog: true,
-        builder: (context) => Scaffold(
-          backgroundColor: Theme.of(context).colorScheme.surface,
-          body: SafeArea(
-            child: Align(
-              alignment: centered ? Alignment.center : Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 520),
-                child: form,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 
   Future<void> expense({
     Expense? existing,
@@ -367,7 +334,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
       if (!mounted || ledger!.receivablePeople.isEmpty) return;
     }
     final before = ledger!, expected = raw;
-    final result = await entry<Object>(
+    final result = await showWindow<Object>(
       EntryForm(
         currency: before.currency,
         expense: existing,
@@ -423,7 +390,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
 
   Future<void> funds() async {
     final before = ledger!, expected = raw, opening = before.funds == null;
-    final addition = await entry<MoneyAddition>(
+    final addition = await showWindow<MoneyAddition>(
       EntryForm(
         currency: before.currency,
         counted: false,
@@ -431,7 +398,6 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
         moneyTypes: before.moneyTypes,
         allowZero: opening,
       ),
-      centered: true,
     );
     if (addition != null && mounted) {
       try {
@@ -447,7 +413,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
 
   Future<void> editCredit(IncomeCredit credit, Category? filter) async {
     final before = ledger!, expected = raw;
-    final result = await entry<Object>(
+    final result = await showWindow<Object>(
       EntryForm(
         currency: before.currency,
         counted: false,
@@ -509,7 +475,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
 
   Future<void> quickReceivable() async {
     final before = ledger!, expected = raw;
-    final result = await entry<Object>(
+    final result = await showWindow<Object>(
       EntryForm(
         currency: before.currency,
         initialCategory: Category.receivables,
@@ -532,7 +498,9 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   }
 
   void openReceivablePerson(ReceivablePerson person) {
-    unawaited(sheet<void>(ReceivableDetails(ledger: ledger!, person: person)));
+    unawaited(
+      showWindow<void>(ReceivableDetails(ledger: ledger!, person: person)),
+    );
   }
 
   Future<Category?> chooseCustomCategory() => showDialog<Category>(
@@ -566,65 +534,54 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   Future<void> moneyBreakdown() async {
     final current = ledger!;
     final totals = current.addedMoneyByType;
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 240);
-    await showGeneralDialog<void>(
-      context: context,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      barrierDismissible: true,
-      transitionDuration: duration,
-      transitionBuilder: (context, animation, _, child) => SlideTransition(
-        position: Tween(begin: const Offset(0, -1), end: Offset.zero).animate(
-          CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
-        ),
-        child: child,
-      ),
-      pageBuilder: (context, _, _) => SafeArea(
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: Material(
-              color: Theme.of(context).colorScheme.surface,
-              borderRadius: const BorderRadius.vertical(
-                bottom: Radius.circular(24),
+    final additions = [...current.additions]
+      ..sort((a, b) {
+        final day = b.day.compareTo(a.day);
+        return day != 0 ? day : (b.time ?? '').compareTo(a.time ?? '');
+      });
+    final olderFunds =
+        (current.funds ?? 0) -
+        additions.fold<int>(0, (total, credit) => total + credit.amount);
+    await showWindow<void>(
+      DialogContent(
+        title: 'Money breakdown',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Total money added by type'),
+            if (totals.isEmpty) const Text('No money added yet.'),
+            for (final total in totals.entries)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(total.key),
+                trailing: Text(current.currency.format(total.value)),
               ),
-              clipBehavior: Clip.antiAlias,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(22, 16, 22, 22),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Money breakdown',
-                            style: lettering(23, weight: FontWeight.bold),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Close',
-                          onPressed: () => Navigator.pop(context),
-                          icon: const Icon(Icons.close_rounded),
-                        ),
-                      ],
-                    ),
-                    const Text('Total money added by type'),
-                    const SizedBox(height: 8),
-                    if (totals.isEmpty) const Text('No money added yet.'),
-                    for (final total in totals.entries)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(total.key),
-                        trailing: Text(current.currency.format(total.value)),
-                      ),
-                  ],
+            if (additions.isNotEmpty || olderFunds > 0) ...[
+              const Divider(),
+              const SizedBox(height: 8),
+              Text('Deposit history', style: lettering(16)),
+              for (final credit in additions)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(credit.title),
+                  subtitle: Text(
+                    [
+                      DateFormat.yMMMd().format(DateTime.parse(credit.day)),
+                      ?credit.time,
+                      credit.moneyType ?? defaultMoneyType,
+                    ].join(' · '),
+                  ),
+                  trailing: Text(current.currency.format(credit.amount)),
                 ),
-              ),
-            ),
-          ),
+              if (olderFunds > 0)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Earlier balance'),
+                  subtitle: const Text('Date not recorded · Cash'),
+                  trailing: Text(current.currency.format(olderFunds)),
+                ),
+            ],
+          ],
         ),
       ),
     );
@@ -665,8 +622,12 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
 
   Future<void> signIn() async {
     final api = widget.accounts!;
+    final app = context.findAncestorStateOfType<_MoneyAppState>();
     final user = await Navigator.of(context).push<AccountUser>(
-      MaterialPageRoute(builder: (_) => AccountPage(api: api)),
+      MaterialPageRoute(
+        builder: (_) =>
+            AccountPage(api: api, onAppearanceChanged: app?.changeAppearance),
+      ),
     );
     if (user == null || !mounted) return;
     await openAccount(user);
@@ -686,7 +647,21 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   }
 
   Future<void> signOut() async {
-    if (accountBusy || saving) return;
+    final user = accountLedger?.user;
+    if (user == null || accountBusy || saving) return;
+    final confirmed = await confirm(
+      context,
+      'Sign out?',
+      'Sign out of ${user.email}? Your cloud ledger will stay in your account.',
+      'Sign out',
+    );
+    if (!mounted ||
+        !confirmed ||
+        accountBusy ||
+        saving ||
+        accountLedger?.user.id != user.id) {
+      return;
+    }
     setState(() => accountBusy = true);
     try {
       await widget.accounts!.auth('sign-out', {});
@@ -714,6 +689,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   Future<void> deleteAccount(AccountUser user) async {
     if (accountBusy || saving) return;
     var enteredPassword = '';
+    var confirmation = '';
     final password = await showDialog<String>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -738,6 +714,16 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
                 enableSuggestions: false,
                 onChanged: (value) => update(() => enteredPassword = value),
               ),
+              const SizedBox(height: 12),
+              TextField(
+                decoration: const InputDecoration(
+                  labelText: 'Type DELETE to confirm',
+                ),
+                autocorrect: false,
+                enableSuggestions: false,
+                textCapitalization: TextCapitalization.characters,
+                onChanged: (value) => update(() => confirmation = value),
+              ),
             ],
           ),
           actions: [
@@ -749,7 +735,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
               style: TextButton.styleFrom(
                 foregroundColor: Theme.of(context).colorScheme.error,
               ),
-              onPressed: enteredPassword.isEmpty
+              onPressed: enteredPassword.isEmpty || confirmation != 'DELETE'
                   ? null
                   : () => Navigator.pop(dialogContext, enteredPassword),
               child: const Text('Delete account'),
@@ -758,7 +744,11 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
         ),
       ),
     );
-    if (!mounted || password == null || accountLedger?.user.id != user.id) {
+    if (!mounted ||
+        password == null ||
+        accountBusy ||
+        saving ||
+        accountLedger?.user.id != user.id) {
       return;
     }
     setState(() => accountBusy = true);
@@ -859,28 +849,12 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
               leading: const Icon(Icons.person_outline),
               title: Text(cloud.user.email, overflow: TextOverflow.ellipsis),
               subtitle: const Text('Account'),
-              trailing: TextButton(
-                onPressed: accountBusy || saving ? null : signOut,
-                child: const Text('Sign out'),
-              ),
             ),
             if (cloud.isEmpty)
               ListTile(
                 leading: const Icon(Icons.cloud_upload_outlined),
                 title: const Text('Copy guest records to account'),
                 onTap: available ? importDeviceLedger : null,
-              ),
-            if (cloud.user.canDeleteAccount)
-              ListTile(
-                leading: Icon(
-                  Icons.delete_outline,
-                  color: Theme.of(context).colorScheme.error,
-                ),
-                title: const Text('Delete account'),
-                subtitle: const Text('Remove your account and cloud ledger'),
-                onTap: accountBusy || saving
-                    ? null
-                    : () => deleteAccount(cloud.user),
               ),
           ] else
             ListTile(
@@ -912,12 +886,21 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
           trailing: const Icon(Icons.chevron_right),
           onTap: () => openPrivacyPolicy(context),
         ),
+        if (accountLedger != null) ...[
+          const Divider(height: 1),
+          ListTile(
+            leading: const Icon(Icons.logout_rounded),
+            title: const Text('Sign out'),
+            textColor: Theme.of(context).colorScheme.error,
+            onTap: accountBusy || saving ? null : signOut,
+          ),
+        ],
       ],
     ),
   );
 
   Future<void> chooseDeviceViewport(_MoneyAppState app) async {
-    final selected = await sheet<DeviceViewport>(
+    final selected = await showWindow<DeviceViewport>(
       SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
@@ -952,15 +935,12 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
 
   Future<void> plan({required bool isIncome, PaymentSchedule? existing}) async {
     final before = ledger!, expected = raw;
-    final result = await Navigator.of(context).push<PlanEdit>(
-      MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (_) => PlanForm(
-          currency: before.currency,
-          isIncome: isIncome,
-          categories: before.categories,
-          existing: existing,
-        ),
+    final result = await showWindow<PlanEdit>(
+      PlanForm(
+        currency: before.currency,
+        isIncome: isIncome,
+        categories: before.categories,
+        existing: existing,
       ),
     );
     if (!mounted || result == null) return;
@@ -973,15 +953,35 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> borrowedLoan([BorrowedLoan? existing]) async {
+    final before = ledger!, expected = raw;
+    final result = await showWindow<BorrowedLoanEdit>(
+      BorrowedLoanForm(
+        currency: before.currency,
+        today: today,
+        existing: existing,
+      ),
+    );
+    if (!mounted || result == null) return;
+    final loan = result.loan;
+    await commit(
+      loan == null
+          ? before.withoutBorrowedLoan(existing!.id)
+          : before.withBorrowedLoan(loan),
+      expected,
+    );
+  }
+
   Future<void> changeCurrency() async {
     final before = ledger!, expected = raw;
-    final selected = await sheet<LedgerCurrency>(
+    final selected = await showWindow<LedgerCurrency>(
       CurrencyPicker(selected: before.currency),
     );
     if (!mounted || selected == null || selected == before.currency) return;
     if (before.funds != null ||
         before.entries.isNotEmpty ||
-        before.schedules.isNotEmpty) {
+        before.schedules.isNotEmpty ||
+        before.borrowedLoans.isNotEmpty) {
       final confirmed = await confirm(
         context,
         'Change currency to ${selected.code}?',
@@ -997,71 +997,68 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
 
   Future<void> settings() async {
     final app = context.findAncestorStateOfType<_MoneyAppState>();
-    final action = await sheet<String>(
-      SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Settings', style: lettering(23, weight: FontWeight.bold)),
-              const SizedBox(height: 12),
-              if (app != null)
-                Builder(
-                  builder: (context) => SwitchListTile(
-                    secondary: const Icon(Icons.dark_mode_outlined),
-                    title: const Text('Dark mode'),
-                    value: Theme.of(context).brightness == Brightness.dark,
-                    onChanged: app.changeAppearance,
-                  ),
-                ),
-              ListTile(
-                leading: const Icon(Icons.account_balance_wallet_outlined),
-                title: Text(
-                  ledger!.funds == null ? 'Set starting balance' : 'Add money',
-                ),
-                onTap: () => Navigator.pop(context, 'funds'),
+    final user = accountLedger?.user;
+    final action = await showWindow<String>(
+      DialogContent(
+        title: 'Settings',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.file_download_outlined),
+              title: const Text('Export backup'),
+              subtitle: const Text(
+                'Save a readable JSON file. Keep it private.',
               ),
-              ListTile(
-                leading: const Icon(Icons.file_download_outlined),
-                title: const Text('Export backup'),
-                subtitle: const Text(
-                  'Save a readable JSON file. Keep it private.',
-                ),
-                onTap: () => Navigator.pop(context, 'export'),
+              onTap: () => Navigator.pop(context, 'export'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.restore_page_outlined),
+              title: Text(
+                accountLedger == null
+                    ? 'Restore backup'
+                    : 'Import backup to account',
               ),
-              ListTile(
-                leading: const Icon(Icons.restore_page_outlined),
-                title: Text(
-                  accountLedger == null
-                      ? 'Restore backup'
-                      : 'Import backup to account',
-                ),
-                subtitle: Text(
-                  accountLedger == null
-                      ? 'Load a saved ledger from a file'
-                      : 'Copy a saved ledger into an empty account',
-                ),
-                onTap: () => Navigator.pop(context, 'restore'),
+              subtitle: Text(
+                accountLedger == null
+                    ? 'Load a saved ledger from a file'
+                    : 'Copy a saved ledger into an empty account',
               ),
+              onTap: () => Navigator.pop(context, 'restore'),
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.payments_outlined),
+              title: const Text('Currency'),
+              subtitle: Text(ledger!.currency.label),
+              trailing: Text(ledger!.currency.code),
+              onTap: () => Navigator.pop(context, 'currency'),
+            ),
+            if (devicePreviewEnabled && app != null)
+              ListTile(
+                leading: const Icon(Icons.aspect_ratio),
+                title: const Text('Device preview'),
+                subtitle: Text(app.viewport.label),
+                onTap: () => Navigator.pop(context, 'preview'),
+              ),
+            if (user != null) ...[
               const Divider(),
               ListTile(
-                leading: const Icon(Icons.payments_outlined),
-                title: const Text('Currency'),
-                subtitle: Text(ledger!.currency.label),
-                trailing: Text(ledger!.currency.code),
-                onTap: () => Navigator.pop(context, 'currency'),
-              ),
-              if (devicePreviewEnabled && app != null)
-                ListTile(
-                  leading: const Icon(Icons.aspect_ratio),
-                  title: const Text('Device preview'),
-                  subtitle: Text(app.viewport.label),
-                  onTap: () => Navigator.pop(context, 'preview'),
+                leading: const Icon(Icons.delete_outline),
+                textColor: Theme.of(context).colorScheme.error,
+                iconColor: Theme.of(context).colorScheme.error,
+                title: const Text('Delete account'),
+                subtitle: Text(
+                  user.canDeleteAccount
+                      ? 'Remove your account and cloud ledger'
+                      : 'Account deletion is currently unavailable',
                 ),
+                onTap: user.canDeleteAccount
+                    ? () => Navigator.pop(context, 'delete-account')
+                    : null,
+              ),
             ],
-          ),
+          ],
         ),
       ),
     );
@@ -1070,8 +1067,10 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
       await chooseDeviceViewport(app);
       return;
     }
-    if (action == 'funds') {
-      await funds();
+    if (action == 'delete-account') {
+      if (user != null && accountLedger?.user.id == user.id) {
+        await deleteAccount(user);
+      }
       return;
     }
     if (action == 'currency') {
@@ -1124,11 +1123,13 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final app = context.findAncestorStateOfType<_MoneyAppState>();
     if (opening) {
       return AccountPage(
         api: widget.accounts,
         onSignedIn: openAccount,
         onGuest: () => enterTracker(),
+        onAppearanceChanged: app?.changeAppearance,
       );
     }
     final data = ledger;
@@ -1177,6 +1178,9 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
         TrackerTab.plans => PlansPage(
           ledger: current,
           setBalance: funds,
+          today: today,
+          addLoan: borrowedLoan,
+          editLoan: borrowedLoan,
           addIncome: () => plan(isIncome: true),
           addExpense: () => plan(isIncome: false),
           edit: (schedule) =>
@@ -1192,6 +1196,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
           : tab.label,
       day: today,
       select: selectTab,
+      onAppearanceChanged: app?.changeAppearance,
       onTransaction: tab == TrackerTab.ledger && data != null && !loadError
           ? (type) {
               if (available) expense(type: type, category: ledgerCategory);

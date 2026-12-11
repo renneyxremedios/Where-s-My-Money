@@ -1,6 +1,7 @@
 {
   "name": "wheres-my-money",
   "main": "worker.mjs",
+  "keep_vars": true,
   "compatibility_date": "2026-12-09",
   "compatibility_flags": ["nodejs_compat"],
   "ratelimits": [
