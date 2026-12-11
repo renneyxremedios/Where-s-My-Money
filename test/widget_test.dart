@@ -1418,6 +1418,18 @@ void main() {
       ),
     );
     await openTracker(tester);
+    final pageTitle = find
+        .descendant(
+          of: find.byType(TrackerPageHeader),
+          matching: find.byType(Text),
+        )
+        .first;
+    expect(tester.getTopLeft(pageTitle).dx, 17);
+    for (final tab in ['Insights', 'Plans', 'Today']) {
+      await tester.tap(find.text(tab).last);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(pageTitle).dx, 17);
+    }
     await tester.tap(find.text('Set starting balance'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('amount')), '1000');
@@ -1450,6 +1462,7 @@ void main() {
         .style;
     final ledgerPanelLeft = tester.getTopLeft(find.byType(TabbedPanel)).dx;
     final ledgerTitleLeft = tester.getTopLeft(find.text('Ledger').first).dx;
+    expect(ledgerTitleLeft, ledgerPanelLeft);
     await tester.tap(find.byTooltip('More categories'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(PopupMenuItem<Object>, 'Food'));
@@ -1475,7 +1488,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AppBar), findsNothing);
     expect(tester.widget<Text>(find.text('History')).style, ledgerTitleStyle);
-    expect(tester.getTopLeft(find.text('History')).dx, ledgerTitleLeft);
+    expect(
+      tester.getTopRight(find.byType(BackButton)).dx,
+      lessThan(tester.getTopLeft(find.text('History')).dx),
+    );
     expect(tester.getTopLeft(find.byType(TabbedPanel)).dx, ledgerPanelLeft);
     expect(find.text('Custom'), findsNothing);
     expect(find.text('Cash Out'), findsNothing);

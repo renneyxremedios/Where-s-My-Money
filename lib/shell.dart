@@ -71,6 +71,7 @@ class _TrackerShellState extends State<TrackerShell> {
           child: _TrackerPageLayout(
             title: widget.title,
             day: tab == TrackerTab.today ? widget.day : null,
+            reserveBackButtonSpace: tab == TrackerTab.me,
             onAppearanceChanged: widget.onAppearanceChanged,
             child: widget.child,
           ),
@@ -220,6 +221,7 @@ class _TrackerPageLayout extends StatelessWidget {
     required this.title,
     required this.child,
     this.leading,
+    this.reserveBackButtonSpace = false,
     this.day,
     this.onAppearanceChanged,
   });
@@ -227,6 +229,7 @@ class _TrackerPageLayout extends StatelessWidget {
   final String title;
   final Widget child;
   final Widget? leading;
+  final bool reserveBackButtonSpace;
   final DateTime? day;
   final ValueChanged<bool>? onAppearanceChanged;
 
@@ -249,6 +252,7 @@ class _TrackerPageLayout extends StatelessWidget {
               TrackerPageHeader(
                 title: title,
                 leading: leading,
+                reserveBackButtonSpace: reserveBackButtonSpace,
                 onAppearanceChanged: onAppearanceChanged,
               ),
               Padding(
