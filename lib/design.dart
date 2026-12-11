@@ -103,7 +103,6 @@ class TrackerPageHeader extends StatelessWidget {
     super.key,
     required this.title,
     this.leading,
-    this.reserveBackButtonSpace = false,
     this.onAppearanceChanged,
   });
 
@@ -115,14 +114,12 @@ class TrackerPageHeader extends StatelessWidget {
 
   final String title;
   final Widget? leading;
-  final bool reserveBackButtonSpace;
   final ValueChanged<bool>? onAppearanceChanged;
 
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 780;
-    final hasBackButtonSpace = leading != null || reserveBackButtonSpace;
-    final leadingWidth = hasBackButtonSpace
+    final leadingWidth = leading != null
         ? _backButtonWidth + _backButtonGap
         : 0.0;
     return LayoutBuilder(
@@ -137,7 +134,7 @@ class TrackerPageHeader extends StatelessWidget {
         ),
         child: Row(
           children: [
-            if (hasBackButtonSpace) ...[
+            if (leading != null) ...[
               SizedBox(width: _backButtonWidth, child: leading),
               const SizedBox(width: _backButtonGap),
             ],

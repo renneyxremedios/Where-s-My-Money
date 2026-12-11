@@ -136,8 +136,12 @@ void main() {
         of: accountHeader,
         matching: find.text('Sign in'),
       );
-      expect(tester.getTopLeft(accountTitle).dx, titleX);
-      expect(tester.getTopRight(find.byType(BackButton)).dx, lessThan(titleX));
+      final accountTitleX = tester.getTopLeft(accountTitle).dx;
+      expect(accountTitleX, greaterThanOrEqualTo(titleX));
+      expect(
+        tester.getTopRight(find.byType(BackButton)).dx,
+        lessThan(accountTitleX),
+      );
       await tester.tap(find.text('Create account'));
       await tester.pumpAndSettle();
       expect(
@@ -1425,7 +1429,7 @@ void main() {
         )
         .first;
     expect(tester.getTopLeft(pageTitle).dx, 17);
-    for (final tab in ['Insights', 'Plans', 'Today']) {
+    for (final tab in ['Insights', 'Plans', 'Me', 'Today']) {
       await tester.tap(find.text(tab).last);
       await tester.pumpAndSettle();
       expect(tester.getTopLeft(pageTitle).dx, 17);
