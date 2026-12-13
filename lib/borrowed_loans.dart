@@ -19,6 +19,8 @@ class BorrowedLoan {
     this.monthlyAmount,
     this.lateRate = 0,
     this.paid = false,
+    this.principalPaid = 0,
+    this.coveredByPlan = false,
   });
 
   final String id, lender;
@@ -27,6 +29,9 @@ class BorrowedLoan {
   final DateTime borrowedOn, dueOn;
   final LoanRepayment repayment;
   final bool paid;
+  final int principalPaid;
+  final bool coveredByPlan;
+  int get outstanding => paid ? 0 : amount - principalPaid;
 
   bool isOverdue(DateTime today) => !paid && dayOf(today).isAfter(dueOn);
 
@@ -44,6 +49,8 @@ class BorrowedLoan {
         lender.trim().isEmpty ||
         lender.length > 60 ||
         amount < 1 ||
+        principalPaid < 0 ||
+        principalPaid >= amount ||
         amount > maxAmount ||
         dueOn.isBefore(borrowedOn) ||
         lateRate < 0 ||
@@ -67,6 +74,8 @@ class BorrowedLoan {
     if (monthlyAmount != null) 'monthlyAmount': monthlyAmount,
     'lateRate': lateRate,
     'paid': paid,
+    if (principalPaid > 0) 'principalPaid': principalPaid,
+    if (coveredByPlan) 'coveredByPlan': true,
   };
 
   factory BorrowedLoan.decode(Map<String, dynamic> data) {
@@ -85,6 +94,8 @@ class BorrowedLoan {
       monthlyAmount: data['monthlyAmount'] as int?,
       lateRate: data['lateRate'] as int,
       paid: data['paid'] as bool,
+      principalPaid: data['principalPaid'] as int? ?? 0,
+      coveredByPlan: data['coveredByPlan'] as bool? ?? false,
     )..validate();
   }
 }

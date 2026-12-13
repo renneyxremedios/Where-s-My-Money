@@ -121,6 +121,9 @@ void main() {
         if (requests.length == 2) {
           return http.Response('{"code":"INVALID_OTP"}', 400);
         }
+        if (requests.length == 4) {
+          return http.Response('{"code":"PASSWORD_REUSED"}', 400);
+        }
         return http.Response('{}', 200);
       });
       const email = 'person@example.test';
@@ -141,6 +144,13 @@ void main() {
       await tester.enterText(field('Email code'), '123456');
       await tap(tester, find.text('Verify code'));
       expect(field('Email code'), findsNothing);
+      await tester.enterText(field('New password'), 'same-password');
+      await tester.enterText(field('Confirm password'), 'same-password');
+      await tap(tester, find.text('Update password'));
+      expect(
+        find.textContaining('Choose a different password'),
+        findsOneWidget,
+      );
       await tester.enterText(field('New password'), 'new-password');
       await tester.enterText(field('Confirm password'), 'new-password');
       await tap(tester, find.text('Update password'));
@@ -149,6 +159,7 @@ void main() {
         'request-password-reset',
         'check-verification-otp',
         'check-verification-otp',
+        'reset-password',
         'reset-password',
       ]);
       expect(requests[2].$2, {

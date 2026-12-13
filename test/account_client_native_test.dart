@@ -1,9 +1,21 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:flutter/foundation.dart';
+import 'package:wheres_my_money/account_api.dart';
 import 'package:wheres_my_money/account_client_native.dart';
 
 void main() {
+  test('Only Android enables native accounts by default', () {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final api = AccountApi.forApp();
+    addTearDown(() => api?.close());
+    expect(api, isNotNull);
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    expect(AccountApi.forApp(), isNull);
+  }, skip: const bool.hasEnvironment('MONEY_ACCOUNT_ORIGIN'));
+
   test(
     'Native account cookies stay on the configured API and clear on sign-out',
     () async {

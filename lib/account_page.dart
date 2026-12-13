@@ -183,6 +183,8 @@ class _AccountPageState extends State<AccountPage> {
         setState(
           () => errorText = switch (error.code) {
             'INVALID_EMAIL_OR_PASSWORD' => 'Check your email and password.',
+            'PASSWORD_REUSED' =>
+              'Choose a different password from your current one.',
             'INVALID_OTP' ||
             'OTP_EXPIRED' ||
             'TOO_MANY_ATTEMPTS' => invalidCode,

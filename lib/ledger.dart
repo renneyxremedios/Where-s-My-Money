@@ -7,6 +7,7 @@ import 'currency.dart';
 
 part 'receivables.dart';
 part 'borrowed_loans.dart';
+part 'cash_flow.dart';
 
 enum CategorySymbol {
   person,
@@ -202,6 +203,7 @@ class Expense {
     required this.note,
     required this.day,
     required this.counted,
+    this.fromPlan = false,
     this.location,
     this.time,
     this.moneyType,
@@ -214,6 +216,7 @@ class Expense {
   final String? time, moneyType, personId;
   // Existing expenses stay outside the balance when the opening amount is set.
   final bool counted;
+  final bool fromPlan;
   Map<String, dynamic> toJson() => {
     'id': id,
     'amount': amount,
@@ -221,6 +224,7 @@ class Expense {
     'note': note,
     'day': day,
     'counted': counted,
+    if (fromPlan) 'fromPlan': true,
     if (location != null) 'location': location!.toJson(),
     if (time != null) 'time': time,
     if (moneyType != null) 'moneyType': moneyType,
@@ -246,6 +250,10 @@ class Expense {
       note: m['note'] as String,
       day: day,
       counted: m['counted'] as bool,
+      // Older posted items only carried the plan and item in the note.
+      fromPlan:
+          m['fromPlan'] as bool? ??
+          (m['time'] == null && (m['note'] as String).contains(' · ')),
       time: decodeTime(m['time']),
       moneyType: decodeMoneyType(m['moneyType']),
       personId: m['personId'] as String?,
@@ -315,11 +323,13 @@ class IncomeCredit {
     this.location,
     this.personId,
     this.loanId,
+    this.opening = false,
   });
 
   final String title, day;
   final int amount;
   final String? time, moneyType, personId, loanId;
+  final bool opening;
   final Category? category;
   final ExpenseLocation? location;
 
@@ -333,6 +343,7 @@ class IncomeCredit {
     if (location != null) 'location': location!.toJson(),
     if (personId != null) 'personId': personId,
     if (loanId != null) 'loanId': loanId,
+    if (opening || title == 'Starting balance') 'opening': opening,
   };
 
   factory IncomeCredit.decode(
@@ -357,6 +368,11 @@ class IncomeCredit {
       moneyType: decodeMoneyType(data['moneyType']),
       personId: data['personId'] as String?,
       loanId: data['loanId'] as String?,
+      opening:
+          data['opening'] as bool? ??
+          (allowZero &&
+              title == 'Starting balance' &&
+              data['category'] == null),
       category: data['category'] == null
           ? null
           : Category.resolve(data['category'] as String, categories),
@@ -638,6 +654,7 @@ class Ledger {
         funds == null ? 'Starting balance' : 'Added money',
         amount,
         dayKey(date),
+        opening: funds == null,
         time: timeKey(date),
         moneyType: moneyType.trim(),
       ),
@@ -713,6 +730,7 @@ class Ledger {
                 amount: item.amount,
                 category: category,
                 note: '${pending.title} · ${item.name}',
+                fromPlan: true,
                 day: day,
                 counted: true,
               ),

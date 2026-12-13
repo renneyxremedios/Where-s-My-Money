@@ -49,6 +49,8 @@ class BorrowedLoansList extends StatelessWidget {
                   '${loan.repayment.label} · Borrowed ${dates.format(loan.borrowedOn)}',
                 ),
                 Text('Due ${dates.format(loan.dueOn)}'),
+                if (!loan.paid && loan.principalPaid > 0)
+                  Text('${currency.format(loan.outstanding)} left'),
                 if (loan.monthlyAmount case final amount?)
                   Text('${currency.format(amount)} per month'),
                 if (loan.lateRate > 0)
@@ -104,6 +106,8 @@ class _BorrowedLoanFormState extends State<BorrowedLoanForm> {
   late DateTime? _dueOn = widget.existing?.dueOn;
   late var _repayment = widget.existing?.repayment ?? LoanRepayment.oneTime;
   late var _paid = widget.existing?.paid ?? false;
+  late var _principalPaid = _savedAmount(widget.existing?.principalPaid);
+  late var _covered = widget.existing?.coveredByPlan ?? false;
   String? _error;
 
   String? _amountError(String? input, {bool optional = false}) {
@@ -157,6 +161,8 @@ class _BorrowedLoanFormState extends State<BorrowedLoanForm> {
       monthlyAmount: monthlyAmount == 0 ? null : monthlyAmount,
       lateRate: parseAmount(_lateRate) ?? 0,
       paid: _paid,
+      principalPaid: parseAmount(_principalPaid) ?? 0,
+      coveredByPlan: _covered,
     );
     try {
       loan.validate();
@@ -258,6 +264,28 @@ class _BorrowedLoanFormState extends State<BorrowedLoanForm> {
               ),
               onChanged: (value) => _lateRate = value,
               validator: (value) => _amountError(value, optional: true),
+            ),
+            TextFormField(
+              initialValue: _principalPaid,
+              keyboardType: numeric,
+              decoration: const InputDecoration(
+                labelText: 'Principal already repaid (optional)',
+                helperText: 'Reduces the forecast only. Record cash payments in Ledger.',
+                helperMaxLines: 3,
+              ),
+              onChanged: (value) => _principalPaid = value,
+              validator: (value) =>
+                  (parseAmount(value ?? '') ?? 0) >=
+                      (parseAmount(_amount) ?? maxAmount)
+                  ? 'Enter less than the principal'
+                  : _amountError(value, optional: true),
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Payments included in an expense plan'),
+              subtitle: const Text('Use that plan alone in forecasts.'),
+              value: _covered,
+              onChanged: (value) => setState(() => _covered = value!),
             ),
             if (existing != null)
               CheckboxListTile(

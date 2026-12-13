@@ -599,19 +599,20 @@ void main() {
       find.descendant(of: insightPanel, matching: find.text('Total spent')),
       findsOneWidget,
     );
-    final weekTab = tester.getRect(
-      find.widgetWithText(TextButton, 'This week'),
-    );
-    final monthTab = tester.getRect(
-      find.widgetWithText(TextButton, 'This month'),
-    );
+    final weekTab = tester.getRect(find.widgetWithText(TextButton, 'Week'));
+    final monthTab = tester.getRect(find.widgetWithText(TextButton, 'Month'));
     final panel = tester.getRect(insightPanel);
     expect(weekTab.top, closeTo(panel.top, .01));
     expect(weekTab.left, closeTo(panel.left, .01));
     expect(weekTab.height, closeTo(40, .01));
     expect(weekTab.right, closeTo(monthTab.left, .01));
     expect(weekTab.width, closeTo(monthTab.width, .01));
-    expect(monthTab.right, closeTo(panel.right, .01));
+    final yearTab = tester.getRect(find.widgetWithText(TextButton, 'Year'));
+    expect(monthTab.right, closeTo(yearTab.left, .01));
+    expect(yearTab.right, closeTo(panel.right, .01));
+    expect(tester.widget<SlidingTabs>(find.byType(SlidingTabs)).active, 1);
+    await tester.tap(find.text('Week'));
+    await tester.pumpAndSettle();
     final contentCard = find.descendant(
       of: insightPanel,
       matching: find.byType(Panel),
@@ -631,9 +632,9 @@ void main() {
     expect(tester.getRect(rules.last).left, closeTo(weekTab.right, .01));
     expect(tester.getRect(rules.last).right, closeTo(panel.right, .01));
     expect(tester.getRect(rules.last).bottom, closeTo(weekTab.bottom, .01));
-    await tap(find.text('This month'));
+    await tap(find.text('Month'));
     expect(tester.getRect(rules.first).right, closeTo(monthTab.left, .01));
-    expect(tester.getSize(rules.last).width, closeTo(0, .01));
+    expect(tester.getSize(rules.last).width, closeTo(yearTab.width, .01));
     expect(tester.widget<SlidingTabs>(tabStrip).active, 1);
     final highlight = tester.widget<AnimatedPositionedDirectional>(
       find.descendant(
@@ -656,7 +657,7 @@ void main() {
       Border(top: outline, left: outline, right: outline),
     );
     final inactive = tester.widget<TextButton>(
-      find.widgetWithText(TextButton, 'This week'),
+      find.widgetWithText(TextButton, 'Week'),
     );
     final overlayColor = inactive.style!.overlayColor!;
     expect(overlayColor.resolve({WidgetState.hovered}), Colors.transparent);

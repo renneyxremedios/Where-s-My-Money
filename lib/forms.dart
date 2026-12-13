@@ -328,6 +328,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
           location: pin,
           personId: isReceivable ? personId : null,
           loanId: isReceivable && loanSelection != '' ? loanSelection : null,
+          opening: widget.credit?.opening ?? false,
         ),
       );
       return;
@@ -342,6 +343,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
         day: date,
         time: entryTime,
         counted: isReceivable || (widget.expense?.counted ?? widget.counted),
+        fromPlan: widget.expense?.fromPlan ?? false,
         moneyType: widget.quick ? null : moneyType,
         personId: isReceivable ? personId : null,
       ),

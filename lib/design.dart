@@ -521,7 +521,10 @@ class SlidingTabs extends StatelessWidget {
                 ? equalWidth
                 : width + extraWidth / widths.length,
         ];
-        final start = cells.take(active).fold(0.0, (sum, width) => sum + width);
+        final start = cells
+            .take(math.max(0, active))
+            .fold(0.0, (sum, width) => sum + width);
+        final selectedWidth = active < 0 ? 0.0 : cells[active];
         return SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Stack(
@@ -547,7 +550,7 @@ class SlidingTabs extends StatelessWidget {
                 child: ColoredBox(color: outline.color),
               ),
               AnimatedPositionedDirectional(
-                start: start + cells[active],
+                start: start + selectedWidth,
                 end: 0,
                 bottom: 0,
                 height: outline.width,
@@ -557,7 +560,7 @@ class SlidingTabs extends StatelessWidget {
               ),
               AnimatedPositionedDirectional(
                 start: start,
-                width: cells[active],
+                width: selectedWidth,
                 top: 0,
                 bottom: 0,
                 duration: duration,

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:http/http.dart' as http;
 
 import 'account_client_web.dart'
@@ -23,8 +24,12 @@ class AccountApi {
 
   static AccountApi? forApp() {
     if (kIsWeb) return AccountApi();
+    const configured = String.fromEnvironment('MONEY_ACCOUNT_ORIGIN');
+    const hasOverride = bool.hasEnvironment('MONEY_ACCOUNT_ORIGIN');
     final origin = Uri.tryParse(
-      const String.fromEnvironment('MONEY_ACCOUNT_ORIGIN'),
+      !hasOverride && defaultTargetPlatform == TargetPlatform.android
+          ? 'https://wheres-my-money.financemgr.workers.dev'
+          : configured,
     );
     if (origin == null ||
         origin.scheme != 'https' ||

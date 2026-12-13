@@ -200,3 +200,52 @@ test('Neon sign-in, ledger isolation, retryable import, and concurrent saves', {
   assert.equal((await request('auth/sign-out', { ...owner, method: 'POST', body: {} })).status, 200);
   assert.equal((await request('ledger', owner)).status, 401);
 });
+
+test('reset checks the code before testing reuse and only resets on a confirmed mismatch', async (t) => {
+  const email = 'person@example.test';
+  const otp = '123456';
+  const paths = [];
+  let verified = false;
+  let proof;
+  t.mock.method(globalThis, 'fetch', async (target, init) => {
+    const path = new URL(target).pathname;
+    paths.push(path);
+    if (path === '/get-session') return Response.json({ user: { email } });
+    const data = JSON.parse(init.body);
+    if (path === '/email-otp/check-verification-otp') {
+      assert.deepEqual(data, { email, otp, type: 'forget-password' });
+      return Response.json({ success: verified });
+    }
+    if (path === '/sign-in/email') {
+      assert.equal(data.rememberMe, false);
+      return proof;
+    }
+    if (path === '/sign-out') return Response.json({ success: true });
+    assert.equal(path, '/email-otp/reset-password');
+    assert.deepEqual(data, { email, otp, password: 'different-password' });
+    return Response.json({ success: true });
+  });
+  const reset = (password) => handleApi(new Request(origin + '/api/auth/email-otp/reset-password', {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, otp, password }),
+  }), mockedEnv);
+
+  assert.equal((await (await reset('existing-password')).json()).code, 'INVALID_OTP');
+  assert.deepEqual(paths, ['/email-otp/check-verification-otp']);
+  verified = true;
+  proof = Response.json({ user: { email } }, {
+    headers: { 'Set-Cookie': '__Secure-neon-auth.session_token=mock; Path=/' },
+  });
+  const reused = await reset('existing-password');
+  assert.equal(reused.status, 400);
+  assert.equal((await reused.json()).code, 'PASSWORD_REUSED');
+  assert.equal(reused.headers.has('Set-Cookie'), false);
+  assert.equal(paths.at(-1), '/sign-out');
+  proof = Response.json({}, { status: 503 });
+  assert.equal((await reset('different-password')).status, 503);
+  proof = Response.json({}, { status: 429 });
+  assert.equal((await reset('different-password')).status, 429);
+  proof = Response.json({ code: 'INVALID_EMAIL_OR_PASSWORD' }, { status: 401 });
+  assert.equal((await reset('different-password')).status, 200);
+  assert.equal(paths.filter((path) => path === '/email-otp/reset-password').length, 1);
+});

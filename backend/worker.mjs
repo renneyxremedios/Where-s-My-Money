@@ -108,6 +108,38 @@ function proxyAuth(request, path, env) {
   });
 }
 
+async function resetPassword(url, { email, otp, password }, env) {
+  if (typeof otp !== 'string' || !otp || typeof password !== 'string' || !password) {
+    return badBody(400);
+  }
+  // Isolate verification from the caller's current session.
+  function post(path, body, cookie) {
+    const headers = new Headers({ Origin: url.origin, 'Content-Type': 'application/json' });
+    if (cookie) headers.set('Cookie', cookie);
+    return proxyAuth(new Request(new URL(`/api/auth/${path}`, url), {
+      method: 'POST', headers, body: JSON.stringify(body),
+    }), path, env);
+  }
+  const verified = await post(verifyResetCode, { email, otp, type: 'forget-password' });
+  if (!verified.ok) return verified;
+  if ((await verified.json())?.success !== true) {
+    return json({ code: 'INVALID_OTP' }, 400);
+  }
+  const proof = await post(signInPath, { email, password, rememberMe: false });
+  if (proof.ok) {
+    const cookie = proof.headers.getSetCookie()
+      .find((value) => value.startsWith(`${NEON_AUTH_SESSION_COOKIE_NAME}=`))?.split(';')[0];
+    if (cookie) await post('sign-out', {}, cookie).catch(() => {});
+    return json({ code: 'PASSWORD_REUSED' }, 400);
+  }
+  if (proof.status === 429) return rateLimited();
+  const error = await proof.json().catch(() => null);
+  if (proof.status !== 401 || error?.code !== 'INVALID_EMAIL_OR_PASSWORD') {
+    return json({ message: 'Password check unavailable.' }, 503);
+  }
+  return post(updatePassword, { email, otp, password });
+}
+
 export async function handleApi(request, env, database) {
   const url = new URL(request.url);
   const loopback = url.hostname === '127.0.0.1' || url.hostname === 'localhost';
@@ -130,10 +162,15 @@ export async function handleApi(request, env, database) {
         return json({ code: 'INVALID_EMAIL', message: 'Enter a valid email.' }, 400);
       }
       if (!await allowsEmail(env, data.email, authGroup(path))) return rateLimited();
-      const response = await proxyAuth(new Request(url, { method: request.method, headers: request.headers, body }), path, env);
+      const response = path === updatePassword
+        ? await resetPassword(url, data, env)
+        : await proxyAuth(new Request(url, { method: request.method, headers: request.headers, body }), path, env);
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
         const code = body?.code;
+        if (path === updatePassword && code === 'PASSWORD_REUSED') {
+          return json({ code, message: 'Choose a different password from your current one.' }, 400);
+        }
         if (path === requestResetCode && missingAccountCodes.has(code)) {
           return json({});
         }
