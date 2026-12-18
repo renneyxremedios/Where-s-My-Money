@@ -462,7 +462,12 @@ void main() {
     await tester.pumpAndSettle();
     final dialog = find.byType(Dialog);
     expect(tester.getCenter(dialog), tester.getCenter(find.byType(Scaffold)));
-    expect(find.text('Total money added by type'), findsOneWidget);
+    expect(find.text('Total available'), findsOneWidget);
+    expect(
+      find.descendant(of: dialog, matching: find.text('₱125')),
+      findsOneWidget,
+    );
+    expect(find.text('Balance by money type'), findsOneWidget);
     expect(find.text('Cash'), findsOneWidget);
     expect(find.text('Travel wallet'), findsOneWidget);
     expect(find.text('₱25'), findsNWidgets(2));
@@ -476,6 +481,74 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  test('Balances follow loan and repayment methods independently', () {
+    const day = '2026-12-18';
+    final lent = const Ledger()
+        .addFunds(100000, moneyType: 'E-wallet', at: DateTime(2026, 12, 18))
+        .withReceivablePerson(ReceivablePerson('alex', Category.custom('Alex')))
+        .withExpense(
+          const Expense(
+            id: 'loan',
+            amount: 50000,
+            category: Category.receivables,
+            note: '',
+            day: day,
+            counted: true,
+            personId: 'alex',
+            moneyType: 'E-wallet',
+          ),
+        );
+    expect(lent.balance, 50000);
+    expect(lent.balanceByType, {'E-wallet': 50000});
+    IncomeCredit payment(String type) => IncomeCredit(
+      'Repayment',
+      20000,
+      day,
+      category: Category.receivables,
+      personId: 'alex',
+      loanId: 'loan',
+      moneyType: type,
+    );
+    final repaid = Ledger.decode(lent.addCredit(payment('e-Wallet')).encode());
+    expect(repaid.balanceByType, {'E-wallet': 70000});
+    final changed = repaid.changeCredit(
+      repaid.additions.first,
+      payment('Debit'),
+    );
+    expect(changed.balanceByType, {'Debit': 20000, 'E-wallet': 50000});
+    expect(changed.balance, 70000);
+    expect(
+      changed.changeCredit(changed.additions.first, null).balanceByType,
+      lent.balanceByType,
+    );
+    expect(lent.without('loan').balanceByType, {'E-wallet': 100000});
+  });
+
+  test(
+    'Balances include scheduled entries and ignore pre-balance spending',
+    () {
+      const day = '2026-12-18';
+      final ledger = Ledger(
+        funds: 0,
+        income: [IncomeCredit('Salary', 10000, day)],
+        entries: [
+          for (final counted in [false, true])
+            Expense(
+              id: 'expense-$counted',
+              amount: 12000,
+              category: Category.food,
+              note: '',
+              day: day,
+              counted: counted,
+              fromPlan: counted,
+            ),
+        ],
+      );
+      expect(ledger.balanceByType, {'Cash': -2000});
+      expect(ledger.balanceByType.values.single, ledger.balance);
+    },
+  );
+
   test('Money type totals include older cash and survive backup edits', () {
     final ledger = const Ledger(funds: 2000)
         .addFunds(10000, moneyType: 'Debit')
@@ -483,7 +556,7 @@ void main() {
         .addFunds(2500, moneyType: 'travel wallet');
     final restored = Ledger.decode(ledger.encode());
     expect(restored.moneyTypes, ['Cash', 'Debit', 'E-wallet', 'Travel wallet']);
-    expect(restored.addedMoneyByType, {
+    expect(restored.balanceByType, {
       'Cash': 2000,
       'Debit': 10000,
       'Travel wallet': 5500,
@@ -500,7 +573,7 @@ void main() {
         moneyType: 'E-wallet',
       ),
     );
-    expect(updated.addedMoneyByType, {
+    expect(updated.balanceByType, {
       'Cash': 2000,
       'E-wallet': 5000,
       'Travel wallet': 5500,
@@ -807,10 +880,19 @@ void main() {
     expect(find.text('Transaction type'), findsOneWidget);
     await tap(find.text('Cash In'));
     expect(find.text('Date'), findsNothing);
+    await tap(find.byType(DropdownButton<String>));
+    await tap(find.text('Add custom type…'));
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'GCash');
+    await tester.pump();
+    await tap(find.text('Use type'));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('GCash'), findsOneWidget);
     await tester.enterText(amount, '5');
+    await tester.pumpAndSettle();
     await tap(find.text('Save Cash In'));
     final updated = Ledger.decode(data!);
     expect(updated.additions.first.category, Category.food);
+    expect(updated.additions.first.moneyType, 'GCash');
     expect(updated.balance, 9000);
     expect(updated.entries, hasLength(1));
 
@@ -935,6 +1017,8 @@ void main() {
       expect(writes, 0);
       await tester.enterText(name, 'Alex');
       await tester.enterText(note, 'Lunch');
+      await tap(find.byType(DropdownButton<String>));
+      await tap(find.text('E-wallet').last);
       await tap(save);
       final first = Ledger.decode(data!);
       final person = first.receivablePeople.singleWhere(
@@ -942,6 +1026,7 @@ void main() {
       );
       expect(person.name, 'Alex');
       expect(first.loansFor(person.id).single.expense.note, 'Lunch');
+      expect(first.entries.first.moneyType, 'E-wallet');
       expect(first.balance, -1550);
       expect(first.on(DateTime.now()), isEmpty);
       expect(writes, 1);
@@ -970,7 +1055,15 @@ void main() {
       await tester.enterText(name, 'alex');
       await tester.pumpAndSettle();
       await tap(find.byKey(const Key('receivable-loan')));
+      expect(find.textContaining('E-wallet · '), findsWidgets);
       await tap(find.textContaining('Loan 2 ·').last);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('receivable-loan')),
+          matching: find.textContaining('Cash · '),
+        ),
+        findsOneWidget,
+      );
       await tester.enterText(amount, '6');
       await tap(find.text('Save repayment'));
       expect(
@@ -979,12 +1072,15 @@ void main() {
       );
       expect(writes, 2);
       await tester.enterText(amount, '2');
+      await tap(find.widgetWithText(DropdownButton<String>, 'Cash'));
+      await tap(find.text('Debit').last);
       await tap(find.text('Save repayment'));
       final third = Ledger.decode(data!);
       expect(third.loansFor(person.id).map((loan) => loan.remaining), [
         1550,
         300,
       ]);
+      expect(third.additions.first.moneyType, 'Debit');
       expect(third.balance, -1850);
       expect(writes, 3);
       await tester.pumpWidget(const SizedBox());
@@ -1088,6 +1184,7 @@ void main() {
       String value,
       String save, {
       String? loanLabel,
+      String? moneyType,
       String? note,
     }) async {
       await tap(find.text(kind));
@@ -1099,6 +1196,10 @@ void main() {
           matching: find.widgetWithText(ListTile, 'Alex'),
         ),
       );
+      if (moneyType != null) {
+        await tap(find.widgetWithText(DropdownButton<String>, 'Cash'));
+        await tap(find.text(moneyType).last);
+      }
       if (loanLabel != null) {
         await tap(find.byKey(const Key('receivable-loan')));
         await tap(find.text(loanLabel).last);
@@ -1122,20 +1223,41 @@ void main() {
       );
       expect(find.text('Loan 1'), findsOneWidget);
       expect(find.text('Loan 2'), findsOneWidget);
+      expect(find.text('Money type  Cash'), findsOneWidget);
+      expect(find.text('Money type  E-wallet'), findsOneWidget);
       expect(find.text('₱70 / ₱70'), findsOneWidget);
       expect(find.text('₱100 / $balance'), findsOneWidget);
       expect(find.text('Lunch loan'), findsOneWidget);
+      final payments = Ledger.decode(data!).additions
+          .where((credit) => credit.personId != null);
+      expect(
+        find.text('Payment history'),
+        payments.isEmpty ? findsNothing : findsOneWidget,
+      );
+      for (final payment in payments) {
+        final date = DateFormat.yMMMd().format(DateTime.parse(payment.day));
+        expect(find.text('$date · ${payment.time}'), findsWidgets);
+      }
+      if (payments.isNotEmpty) expect(find.text('₱40 · Debit'), findsOneWidget);
+      if (payments.length == 2) expect(find.text('₱60 · Cash'), findsOneWidget);
       await tap(find.byTooltip('Close'));
     }
 
     await transaction('Cash Out', '70', 'Save expense', note: 'Earlier loan');
-    await transaction('Cash Out', '100', 'Save expense', note: 'Lunch loan');
+    await transaction(
+      'Cash Out',
+      '100',
+      'Save expense',
+      moneyType: 'E-wallet',
+      note: 'Lunch loan',
+    );
     await checkProfile('Unpaid', '₱100');
     await transaction(
       'Cash In',
       '40',
       'Save Cash In',
       loanLabel: 'Loan 2 · ₱100 remaining',
+      moneyType: 'Debit',
     );
     await checkProfile('Partially Paid', '₱60');
     await transaction(
@@ -1154,6 +1276,48 @@ void main() {
       everyElement(loans.last.expense.id),
     );
     expect(saved.on(DateTime.now()), isEmpty);
+    expect(find.text('Delete account'), findsNothing);
+    expect(find.byIcon(Icons.person_remove_outlined), findsNothing);
+    tester.view.physicalSize = const Size(360, 480);
+    await tester.pumpAndSettle();
+    await tap(find.text('Alex'));
+    await tester.dragUntilVisible(
+      find.text('Delete account').hitTestable(),
+      find.byType(ReceivableDetails),
+      const Offset(0, -160),
+      maxIteration: 8,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Delete account').hitTestable(), findsOneWidget);
+    await tap(find.text('Delete account'));
+    await tap(find.widgetWithText(FilledButton, 'Delete account'));
+    expect(find.text('Alex'), findsNothing);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    final removed = Ledger.decode(data!);
+    expect(removed.availablePeople(), isEmpty);
+    expect(removed.balance, saved.balance);
+    expect(
+      removed.loansFor(saved.receivablePeople.single.id).first.remaining,
+      7000,
+    );
+    await tap(find.text('Removed accounts'));
+    await tap(find.text('Alex'));
+    await tap(find.text('Restore account'));
+    expect(Ledger.decode(data!).availablePeople().single.name, 'Alex');
+    await tap(addAccount);
+    await tester.enterText(find.byType(TextFormField).first, 'Sam');
+    await tap(find.text('Save account'));
+    final withEmptyAccount = data;
+    await tap(find.text('Sam'));
+    await tap(find.text('Delete account'));
+    expect(find.text('Delete Sam?'), findsOneWidget);
+    await tap(find.text('Cancel'));
+    expect(data, withEmptyAccount);
+    expect(find.widgetWithText(ReceivableDetails, 'Sam'), findsOneWidget);
+    await tap(find.text('Delete account'));
+    await tap(find.widgetWithText(FilledButton, 'Delete account'));
+    expect(Ledger.decode(data!).receivablePeople.single.name, 'Alex');
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -1225,6 +1389,10 @@ void main() {
     backup['additions'] = [payment(12500, '12:00:00').toJson()];
     final legacy = Ledger.decode(jsonEncode(backup));
     expect(legacy.loansFor(id).map((loan) => loan.remaining), [0, 2500]);
+    expect(legacy.loansFor(id).map((loan) => loan.payments.single.amount), [
+      10000,
+      2500,
+    ]);
     final combined = legacy.addCredit(
       payment(2500, '11:30:00', loanId: 'Second'),
     );

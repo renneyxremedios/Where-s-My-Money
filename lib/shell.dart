@@ -22,9 +22,11 @@ class TrackerShell extends StatefulWidget {
     required this.select,
     required this.child,
     this.onTransaction,
+    this.sync,
     this.onAppearanceChanged,
   });
   final TrackerTab tab;
+  final Widget? sync;
   final String title;
   final DateTime day;
   final ValueChanged<TrackerTab> select;
@@ -69,6 +71,7 @@ class _TrackerShellState extends State<TrackerShell> {
             child: Opacity(opacity: progress, child: child),
           ),
           child: _TrackerPageLayout(
+            sync: widget.sync,
             title: widget.title,
             day: tab == TrackerTab.today ? widget.day : null,
             onAppearanceChanged: widget.onAppearanceChanged,
@@ -220,6 +223,7 @@ class _TrackerPageLayout extends StatelessWidget {
     required this.title,
     required this.child,
     this.leading,
+    this.sync,
     this.day,
     this.onAppearanceChanged,
   });
@@ -227,6 +231,7 @@ class _TrackerPageLayout extends StatelessWidget {
   final String title;
   final Widget child;
   final Widget? leading;
+  final Widget? sync;
   final DateTime? day;
   final ValueChanged<bool>? onAppearanceChanged;
 
@@ -247,6 +252,7 @@ class _TrackerPageLayout extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               TrackerPageHeader(
+                sync: sync,
                 title: title,
                 leading: leading,
                 onAppearanceChanged: onAppearanceChanged,

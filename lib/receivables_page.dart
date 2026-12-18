@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
+import 'forms.dart' show confirm;
 import 'ledger.dart';
 
 class ReceivablesList extends StatelessWidget {
@@ -19,17 +20,27 @@ class ReceivablesList extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       if (ledger.receivablePeople.isEmpty) const Text('No accounts added yet.'),
-      for (final person in ledger.receivablePeople)
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(person.name),
-          subtitle: Text(
-            'Remaining balance ${ledger.currency.format(remainingFor(person))}',
-          ),
-          trailing: CategoryIcon(person.appearance),
-          onTap: () => openPerson(person),
+      for (final person in ledger.availablePeople()) accountTile(person),
+      if (ledger.receivablePeople.any((person) => person.removed))
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: const Text('Removed accounts'),
+          children: [
+            for (final person in ledger.receivablePeople)
+              if (person.removed) accountTile(person),
+          ],
         ),
     ],
+  );
+
+  Widget accountTile(ReceivablePerson person) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    title: Text(person.name),
+    subtitle: Text(
+      'Remaining balance ${ledger.currency.format(remainingFor(person))}',
+    ),
+    leading: CategoryIcon(person.appearance),
+    onTap: () => openPerson(person),
   );
 
   int remainingFor(ReceivablePerson person) =>
@@ -41,10 +52,31 @@ class ReceivableDetails extends StatelessWidget {
     super.key,
     required this.ledger,
     required this.person,
+    this.editable = false,
   });
 
   final Ledger ledger;
   final ReceivablePerson person;
+  final bool editable;
+
+  Future<void> changeAccount(
+    BuildContext context,
+    Iterable<ReceivableLoan> loans,
+  ) async {
+    if (!person.removed) {
+      final remaining = loans.fold<int>(0, (sum, loan) => sum + loan.remaining);
+      final approved = await confirm(
+        context,
+        'Delete ${person.name}?',
+        loans.isEmpty
+            ? 'This account has no loans. Permanently delete it from Receivables?'
+            : 'The remaining ${ledger.currency.format(remaining)} and all transactions will stay in your records. You can restore this account under Removed accounts.',
+        'Delete account',
+      );
+      if (!context.mounted || !approved) return;
+    }
+    Navigator.pop(context, true);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -77,6 +109,27 @@ class ReceivableDetails extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 12),
                 child: Panel(child: loanDetails(context, loan)),
               ),
+            if (editable) ...[
+              const SizedBox(height: 12),
+              Center(
+                child: TextButton.icon(
+                  onPressed: () => changeAccount(context, loans),
+                  style: person.removed
+                      ? null
+                      : TextButton.styleFrom(
+                          foregroundColor: Theme.of(context).colorScheme.error,
+                        ),
+                  icon: Icon(
+                    person.removed
+                        ? Icons.restore_rounded
+                        : Icons.delete_outline,
+                  ),
+                  label: Text(
+                    person.removed ? 'Restore account' : 'Delete account',
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -109,6 +162,8 @@ class ReceivableDetails extends StatelessWidget {
           style: lettering(18, weight: FontWeight.bold),
         ),
         const SizedBox(height: 10),
+        Text('Money type  ${expense.moneyType ?? defaultMoneyType}'),
+        const SizedBox(height: 6),
         Text(
           'Date lent  ${DateFormat.yMMMd().format(DateTime.parse(expense.day))}',
         ),
@@ -121,6 +176,28 @@ class ReceivableDetails extends StatelessWidget {
           const SizedBox(height: 10),
           Text('Notes', style: lettering(13, weight: FontWeight.bold)),
           Text(expense.note),
+        ],
+        if (loan.payments.isNotEmpty) ...[
+          const Divider(height: 24),
+          Text(
+            'Payment history',
+            style: lettering(14, weight: FontWeight.bold),
+          ),
+          for (final payment in loan.payments) ...[
+            const SizedBox(height: 10),
+            Text(
+              '${ledger.currency.format(payment.amount)} · ${payment.credit.moneyType ?? 'Method not recorded'}',
+              style: lettering(14, weight: FontWeight.bold),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              '${DateFormat.yMMMd().format(DateTime.parse(payment.credit.day))} · ${payment.credit.time ?? 'Time not recorded'}',
+              style: lettering(
+                13,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
         ],
       ],
     );

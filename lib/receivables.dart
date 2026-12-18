@@ -1,7 +1,8 @@
 part of 'ledger.dart';
 
 class ReceivablePerson {
-  const ReceivablePerson(this.id, this.appearance);
+  const ReceivablePerson(this.id, this.appearance, {this.removed = false});
+  final bool removed;
 
   final String id;
   final Category appearance;
@@ -10,6 +11,7 @@ class ReceivablePerson {
   Map<String, dynamic> toJson() => {
     'id': id,
     'appearance': appearance.toJson(),
+    if (removed) 'removed': true,
   };
 
   factory ReceivablePerson.decode(Object? value) {
@@ -17,11 +19,18 @@ class ReceivablePerson {
     return ReceivablePerson(
       data['id'] as String,
       Category.decodeDefinition(data['appearance']),
+      removed: data['removed'] as bool? ?? false,
     );
   }
 }
 
-typedef ReceivableLoan = ({Expense expense, int remaining, int number});
+typedef LoanPayment = ({IncomeCredit credit, int amount});
+typedef ReceivableLoan = ({
+  Expense expense,
+  int remaining,
+  int number,
+  List<LoanPayment> payments,
+});
 
 extension Receivables on Ledger {
   ReceivablePerson? personFor(String? id) =>
@@ -29,6 +38,25 @@ extension Receivables on Ledger {
   Ledger withReceivablePerson(ReceivablePerson person) =>
       _copy(receivablePeople: [...receivablePeople, person])
           ._checkReceivables();
+
+  List<ReceivablePerson> availablePeople({String? editing}) => [
+    for (final person in receivablePeople)
+      if (!person.removed || person.id == editing) person,
+  ];
+
+  // Keep referenced people so old loans and their repayments remain valid.
+  Ledger setPersonRemoved(String id, {required bool removed}) {
+    final keep = !removed || entries.any((entry) => entry.personId == id);
+    return _copy(
+      receivablePeople: [
+        for (final person in receivablePeople)
+          if (person.id != id)
+            person
+          else if (keep)
+            ReceivablePerson(id, person.appearance, removed: removed),
+      ],
+    )._checkReceivables();
+  }
 
   List<ReceivableLoan> loansFor(
     String personId, {
@@ -53,6 +81,12 @@ extension Receivables on Ledger {
     final olderPayments = payments.where((item) => item.loanId == null).toList()
       ..sort((a, b) => _stamp(a.day, a.time).compareTo(_stamp(b.day, b.time)));
     final remaining = loans.map((loan) => loan.amount).toList();
+    final history = List.generate(loans.length, (_) => <LoanPayment>[]);
+    void applyPayment(int index, IncomeCredit credit, int amount) {
+      remaining[index] -= amount;
+      history[index].add((credit: credit, amount: amount));
+    }
+
     var index = 0;
     // Keep the allocation used by backups that predate loan selection.
     for (final payment in olderPayments) {
@@ -69,7 +103,7 @@ extension Receivables on Ledger {
           );
         }
         final applied = min(unapplied, remaining[index]);
-        remaining[index] -= applied;
+        applyPayment(index, payment, applied);
         unapplied -= applied;
         if (remaining[index] == 0) index++;
       }
@@ -97,11 +131,24 @@ extension Receivables on Ledger {
           'Repayments exceed the amount lent for this loan.',
         );
       }
-      remaining[index] -= payment.amount;
+      applyPayment(index, payment, payment.amount);
+    }
+    for (final payments in history) {
+      payments.sort(
+        (a, b) => _stamp(
+          b.credit.day,
+          b.credit.time,
+        ).compareTo(_stamp(a.credit.day, a.credit.time)),
+      );
     }
     return [
       for (var i = 0; i < loans.length; i++)
-        (expense: loans[i], remaining: remaining[i], number: i + 1),
+        (
+          expense: loans[i],
+          remaining: remaining[i],
+          number: i + 1,
+          payments: history[i],
+        ),
     ];
   }
 

@@ -103,6 +103,7 @@ class TrackerPageHeader extends StatelessWidget {
     super.key,
     required this.title,
     this.leading,
+    this.sync,
     this.onAppearanceChanged,
   });
 
@@ -114,6 +115,7 @@ class TrackerPageHeader extends StatelessWidget {
 
   final String title;
   final Widget? leading;
+  final Widget? sync;
   final ValueChanged<bool>? onAppearanceChanged;
 
   @override
@@ -151,6 +153,7 @@ class TrackerPageHeader extends StatelessWidget {
                 ),
               ),
             ),
+            ?sync,
             if (onAppearanceChanged case final change?)
               AppearanceButton(onChanged: change),
           ],

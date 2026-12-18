@@ -6,7 +6,9 @@ const privacySections = [
         'browser. Signing in stores your account name, email, and account '
         'ledger in Neon. Ledgers can contain transactions, balances, plans, '
         'loans and their terms, loan contacts, notes, custom images, and location pins you add. '
-        'You can choose whether to copy guest records into an account.',
+        'You can choose whether to copy guest records into an account. '
+        'This device keeps encrypted account records for offline use. Anyone with access to the unlocked app can open previously signed-in accounts for up to seven days after online verification. '
+        'Changes sync automatically when connected. Signing out keeps pending changes on this device until you sign back in. Clearing app or browser data removes unsynced changes.',
   ),
   (
     title: 'Services used',

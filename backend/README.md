@@ -1,6 +1,6 @@
 # Accounts using Neon
 
-The Flutter web app uses a same-origin API for Managed Better Auth and account ledgers. The Worker hosts both the Flutter build and the API. Native builds configured with `MONEY_ACCOUNT_ORIGIN` use the same API over HTTPS. Guest mode uses the device's local store. Signed-in transactions require a connection to save.
+The Flutter web app uses a same-origin API for Managed Better Auth and account ledgers. The Worker hosts both the Flutter build and the API. Native builds configured with `MONEY_ACCOUNT_ORIGIN` use the same API over HTTPS. Guest mode uses the device's local store. After the first online load, signed-in edits save locally and sync through the revision-checked ledger API when connected.
 
 ## Configure Neon
 
@@ -15,7 +15,7 @@ Build the Flutter release from the repository root with `dart run tool/build_web
 
 For Cloudflare, use `wrangler secret put` for `DATABASE_URL`, `NEON_AUTH_BASE_URL`, `NEON_AUTH_COOKIE_SECRET`, and `NEON_ACCOUNT_DELETE_KEY`. Configure the two IDs as Worker environment variables or secrets. Use the Flutter SDK from the project root when running the backend scripts so they can compile the shared ledger validator. Run `npm run deploy` from this folder after the web build. Use `wrangler deploy --dry-run` after building the validator to check bundling without publishing.
 
-Connect the HTTPS domain in Cloudflare, enable **Always Use HTTPS**, and add the origin to Neon Auth's trusted domains. Leave Web Analytics and script injection off unless the policy and site headers are updated to match. The Worker configuration applies short sign-in and email-code rate limits by IP address and email. Verify HTTPS, security headers, and session cookie flags on the final domain. Link `/privacy.html` and `/delete-account.html` from your store listing where applicable. Add the operator's privacy contact and confirm the configured backup and log retention before public launch.
+Connect the HTTPS domain in Cloudflare, enable **Always Use HTTPS**, and add the origin to Neon Auth's trusted domains. Leave Web Analytics and script injection off unless the policy and site headers are updated to match. The Worker configuration applies short sign-in and email-code rate limits by IP address and email. Sign-up, verification resends, and password reset requests share one request per normalized email per 60-second window at each edge location. Code verification has a separate budget. Verify HTTPS, security headers, and session cookie flags on the final domain. Link `/privacy.html` and `/delete-account.html` from your store listing where applicable. Add the operator's privacy contact and confirm the configured backup and log retention before public launch.
 
 The old local preview and the public site have distinct browser storage. Export a backup from the old preview and use **Import backup to account** on the new site to transfer records across origins.
 

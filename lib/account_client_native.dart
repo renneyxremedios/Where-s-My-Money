@@ -5,7 +5,33 @@ import 'package:http/http.dart' as http;
 http.Client createNativeAccountClient(Uri origin, {http.Client? transport}) =>
     _AccountClient(origin, transport ?? http.Client());
 
-/// Keeps native account cookies in memory and only sends them to the app API.
+List<Map<String, dynamic>> savedSession(http.Client client) =>
+    client is _AccountClient
+    ? [
+        for (final e in client._cookies.entries)
+          {
+            'name': e.key.$1,
+            'path': e.key.$2,
+            'value': e.value.cookie.value,
+            'expires': e.value.expires?.millisecondsSinceEpoch,
+          },
+      ]
+    : [];
+
+void restoreSession(http.Client client, List cookies) {
+  if (client is! _AccountClient) return;
+  client._cookies.clear();
+  for (final c in cookies) {
+    final cookie = Cookie(c['name'], c['value']);
+    client._cookies[(cookie.name, c['path'] as String)] = (
+      cookie: cookie,
+      expires: c['expires'] == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(c['expires']),
+    );
+  }
+}
+
 class _AccountClient extends http.BaseClient {
   _AccountClient(this.origin, this._client);
 

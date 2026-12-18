@@ -19,6 +19,7 @@ const env = {
   ...process.env,
   AUTH_IP_LIMIT: previewLimit(30),
   AUTH_EMAIL_LIMIT: previewLimit(8),
+  AUTH_SEND_LIMIT: previewLimit(1),
 };
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'application/javascript',

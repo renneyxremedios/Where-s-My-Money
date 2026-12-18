@@ -7,6 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 import 'currency.dart';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
+
+import 'offline_accounts.dart';
+import 'ledger_merge.dart';
+import 'background_sync.dart';
 import 'account_api.dart';
 import 'account_page.dart';
 import 'borrowed_loan_page.dart';
@@ -21,6 +27,7 @@ import 'privacy_page.dart';
 import 'receivables_page.dart';
 import 'storage.dart';
 part 'shell.dart';
+part 'sync_ui.dart';
 
 void main() => runApp(const MoneyApp());
 
@@ -139,6 +146,16 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   bool loadError = false, saving = false;
   bool accountBusy = false, opening = true;
   AccountLedger? accountLedger;
+  late final vault = widget.accounts?.persistent == true
+      ? AccountVault(widget.accounts!.scope)
+      : null;
+  OfflineLedger? get offline =>
+      accountLedger is OfflineLedger ? accountLedger as OfflineLedger : null;
+  Timer? retryTimer, expiryTimer;
+  StreamSubscription<List<ConnectivityResult>>? connectivity;
+  bool disconnected = false, validating = false;
+  Future<bool>? otherUploads;
+  void setValidating(bool value) => setState(() => validating = value);
   var now = DateTime.now();
   DateTime get today => dayOf(now);
   TrackerTab tab = TrackerTab.today;
@@ -162,13 +179,44 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     if (api == null) return;
     final generation = readGeneration;
     try {
+      if (vault case final store?) {
+        final state = await store.read();
+        if (!mounted || !opening || generation != readGeneration) return;
+        if (state.containsKey('active')) {
+          final id = state['active'] as String?;
+          if (id == null) return;
+          final profile = AccountVault.profile(state, id);
+          if (profile == null || profile['session'] == null) return;
+          final cloud = OfflineLedger(store, api, profile);
+          if (!cloud.valid) {
+            await cloud.sync();
+            if (!mounted || !opening || generation != readGeneration) return;
+            if (!cloud.valid) {
+              notice('Connect and sign in again to unlock your saved account.');
+              return;
+            }
+          }
+          await enterTracker(cloud);
+          return;
+        }
+      }
       final user = await api.session().timeout(const Duration(seconds: 3));
       if (mounted && opening && generation == readGeneration && user != null) {
-        await enterTracker(AccountLedger(api, user));
+        final cloud = await createAccount(user);
+        if (mounted && opening && generation == readGeneration) {
+          await enterTracker(cloud);
+        }
       }
     } catch (_) {
       // The entry screen stays available when the session cannot be restored.
     }
+  }
+
+  Future<AccountLedger> createAccount(AccountUser user) async {
+    final api = widget.accounts!;
+    return vault == null
+        ? AccountLedger(api, user)
+        : await vault!.login(api, user);
   }
 
   Future<void> enterTracker([AccountLedger? cloud]) async {
@@ -177,12 +225,14 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
       accountLedger = cloud;
     });
     await load();
+    if (mounted && cloud == accountLedger) startSync();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     clock?.cancel();
+    stopSync();
     super.dispose();
   }
 
@@ -204,7 +254,13 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       setState(scheduleClock);
-      if (!saving && !opening) load();
+      if (!saving && !opening) {
+        if (offline != null) {
+          unawaited(synchronize());
+        } else {
+          unawaited(load());
+        }
+      }
     }
   }
 
@@ -239,6 +295,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
         if (!identical(result, saved)) {
           final updated = result.encode();
           if (!await write(data, updated)) continue;
+          queueSync();
           data = updated;
         }
         if (mounted && generation == readGeneration) {
@@ -284,6 +341,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
         );
         return;
       }
+      queueSync();
       if (mounted) {
         setState(() {
           ledger = updated;
@@ -297,7 +355,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
       notice(
         accountLedger == null
             ? 'Could not save on this device. Please try again.'
-            : 'Could not save to your account. Check your connection and try again.',
+            : 'Could not save this change. Check device storage and try again.',
       );
     } finally {
       if (mounted) {
@@ -323,7 +381,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   }) async {
     final isReceivable =
         (existing?.category ?? category) == Category.receivables;
-    if (isReceivable && ledger!.receivablePeople.isEmpty) {
+    if (isReceivable && existing == null && ledger!.availablePeople().isEmpty) {
       if (type == TransactionType.cashIn) {
         notice(
           'Add an account and record a loan before recording a repayment.',
@@ -331,7 +389,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
         return;
       }
       await addReceivablePerson();
-      if (!mounted || ledger!.receivablePeople.isEmpty) return;
+      if (!mounted || ledger!.availablePeople().isEmpty) return;
     }
     final before = ledger!, expected = raw;
     final result = await showWindow<Object>(
@@ -345,7 +403,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
         categories: before.categories,
         chooseCustomCategory: chooseCustomCategory,
         moneyTypes: before.moneyTypes,
-        receivablePeople: before.receivablePeople,
+        receivablePeople: before.availablePeople(editing: existing?.personId),
         receivableLoans: isReceivable && type == TransactionType.cashIn
             ? before.loansFor
             : null,
@@ -421,7 +479,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
         categories: before.categories,
         chooseCustomCategory: chooseCustomCategory,
         lockCategory: filter != null || credit.personId != null,
-        receivablePeople: before.receivablePeople,
+        receivablePeople: before.availablePeople(editing: credit.personId),
         receivableLoans: credit.personId == null
             ? null
             : (person) => before.loansFor(person, excludingPayment: credit),
@@ -480,9 +538,10 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
         currency: before.currency,
         initialCategory: Category.receivables,
         quick: true,
+        moneyTypes: before.moneyTypes,
         lockCategory: true,
         counted: true,
-        receivablePeople: before.receivablePeople,
+        receivablePeople: before.availablePeople(),
         receivableLoans: before.loansFor,
         validateTransaction: (transaction) =>
             withTransaction(before, transaction),
@@ -497,9 +556,18 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     }
   }
 
-  void openReceivablePerson(ReceivablePerson person) {
-    unawaited(
-      showWindow<void>(ReceivableDetails(ledger: ledger!, person: person)),
+  Future<void> openReceivablePerson(
+    ReceivablePerson person, {
+    bool editable = false,
+  }) async {
+    final before = ledger!, expected = raw;
+    final confirmed = await showWindow<bool>(
+      ReceivableDetails(ledger: before, person: person, editable: editable),
+    );
+    if (!mounted || !editable || confirmed != true) return;
+    await commit(
+      before.setPersonRemoved(person.id, removed: !person.removed),
+      expected,
     );
   }
 
@@ -533,28 +601,47 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
 
   Future<void> moneyBreakdown() async {
     final current = ledger!;
-    final totals = current.addedMoneyByType;
+    final totals = current.balanceByType;
     final additions = [...current.additions]
       ..sort((a, b) {
         final day = b.day.compareTo(a.day);
         return day != 0 ? day : (b.time ?? '').compareTo(a.time ?? '');
       });
-    final olderFunds =
-        (current.funds ?? 0) -
-        additions.fold<int>(0, (total, credit) => total + credit.amount);
+    final olderFunds = current.earlierFunds;
     await showWindow<void>(
       DialogContent(
         title: 'Money breakdown',
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('Total money added by type'),
-            if (totals.isEmpty) const Text('No money added yet.'),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 12,
+              children: [
+                Text(
+                  'Total available',
+                  style: lettering(18, weight: FontWeight.bold),
+                ),
+                Text(
+                  current.currency.format(current.balance ?? 0),
+                  style: lettering(18, weight: FontWeight.bold),
+                ),
+              ],
+            ),
+            const Divider(),
+            Text('Balance by money type', style: lettering(16)),
+            if (totals.isEmpty) const Text('No transactions yet.'),
             for (final total in totals.entries)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(total.key),
-                trailing: Text(current.currency.format(total.value)),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Wrap(
+                  spacing: 12,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    Text(total.key),
+                    Text(current.currency.format(total.value)),
+                  ],
+                ),
               ),
             if (additions.isNotEmpty || olderFunds > 0) ...[
               const Divider(),
@@ -609,6 +696,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   }
 
   void switchLedger(AccountLedger? selected) {
+    stopSync();
     readGeneration++;
     setState(() {
       accountLedger = selected;
@@ -633,12 +721,22 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   }
 
   Future<void> openAccount(AccountUser user) async {
-    final cloud = AccountLedger(widget.accounts!, user);
+    late AccountLedger cloud;
+    try {
+      cloud = await createAccount(user);
+    } catch (_) {
+      notice(
+        'Could not open encrypted storage. Check device storage and try again.',
+      );
+      return;
+    }
+    if (!mounted) return;
     if (opening) {
       await enterTracker(cloud);
     } else {
       switchLedger(cloud);
       await load();
+      if (mounted && cloud == accountLedger) startSync();
     }
     if (mounted && identical(accountLedger, cloud) && cloud.isEmpty) {
       await importDeviceLedger(automatic: true);
@@ -651,7 +749,9 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     final confirmed = await confirm(
       context,
       'Sign out?',
-      'Sign out of ${user.email}? Your cloud ledger will stay in your account.',
+      offline?.pending == true
+          ? 'Pending changes will stay encrypted on this device and sync when you sign back in to ${user.email}.'
+          : 'Sign out of ${user.email}? Your cloud ledger will stay in your account.',
       'Sign out',
     );
     if (!mounted ||
@@ -663,7 +763,20 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     }
     setState(() => accountBusy = true);
     try {
-      await widget.accounts!.auth('sign-out', {});
+      final current = offline;
+      if (current != null) {
+        await current.vault.forget(user.id);
+        stopSync();
+        widget.accounts!.setCookies([]);
+        unawaited(
+          current.api
+              .auth('sign-out', {})
+              .catchError((_) {})
+              .whenComplete(current.api.close),
+        );
+      } else {
+        await widget.accounts!.auth('sign-out', {});
+      }
       await leaveAccount();
     } catch (_) {
       notice('Could not sign out. Check your connection and try again.');
@@ -752,7 +865,9 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
     }
     setState(() => accountBusy = true);
     try {
-      await widget.accounts!.deleteAccount(user, password);
+      await accountLedger!.api.deleteAccount(user, password);
+      await vault?.forget(user.id, delete: true);
+      widget.accounts!.setCookies([]);
       await leaveAccount();
       notice('Your account and cloud ledger were deleted.');
     } on AccountException catch (error) {
@@ -849,19 +964,34 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
               title: Text(cloud.user.email, overflow: TextOverflow.ellipsis),
               subtitle: const Text('Account'),
             ),
+            if (offline case final current?) ...[
+              syncTile(current),
+              ListTile(
+                leading: const Icon(Icons.switch_account_outlined),
+                title: const Text('Switch account'),
+                onTap: accountBusy || saving ? null : chooseAccount,
+              ),
+            ],
             if (cloud.isEmpty)
               ListTile(
                 leading: const Icon(Icons.cloud_upload_outlined),
                 title: const Text('Copy guest records to account'),
                 onTap: available ? importDeviceLedger : null,
               ),
-          ] else
+          ] else ...[
             ListTile(
               leading: const Icon(Icons.person_outline),
               title: const Text('Sign in or create an account'),
               trailing: const Icon(Icons.chevron_right),
               onTap: opening ? null : signIn,
             ),
+            if (vault != null)
+              ListTile(
+                leading: const Icon(Icons.switch_account_outlined),
+                title: const Text('Switch account'),
+                onTap: chooseAccount,
+              ),
+          ],
           const Divider(height: 1),
         ],
         ListTile(
@@ -1123,6 +1253,9 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final app = context.findAncestorStateOfType<_MoneyAppState>();
+    if (validating) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
     if (opening) {
       return AccountPage(
         api: widget.accounts,
@@ -1171,7 +1304,8 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
           editCredit: editCredit,
           addPerson: available ? addReceivablePerson : null,
           addCustomCategory: available ? customCategory : null,
-          openPerson: openReceivablePerson,
+          openPerson: (person) =>
+              openReceivablePerson(person, editable: available),
         ),
         TrackerTab.insights => InsightsPage(ledger: current, day: today),
         TrackerTab.plans => PlansPage(
@@ -1189,6 +1323,7 @@ class _TrackerHomeState extends State<TrackerHome> with WidgetsBindingObserver {
       };
     }
     return TrackerShell(
+      sync: offline == null ? null : syncButton(offline!),
       tab: tab,
       title: tab == TrackerTab.today && data != null
           ? data.currency.greeting(now)

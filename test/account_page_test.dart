@@ -75,6 +75,28 @@ void main() {
     expect(requests, 0);
   });
 
+  testWidgets('Verification emails have a resend countdown', (tester) async {
+    var sends = 0;
+    await openAccountPage(tester, (request) async {
+      if (request.url.path.endsWith('send-verification-otp')) sends++;
+      return http.Response('{"user": null}', 200);
+    });
+    await tap(tester, find.text('Create account'));
+    await tester.enterText(field('Name'), 'Alex');
+    await tester.enterText(field('Email'), 'alex@example.test');
+    for (final label in ['Password', 'Confirm password']) {
+      await tester.enterText(field(label), 'orchard river violet comet');
+    }
+    await tap(tester, find.widgetWithText(FilledButton, 'Create account'));
+    expect(find.text('Resend code in 1:00'), findsOneWidget);
+    expect(sends, 0);
+    await tester.pump(const Duration(minutes: 1));
+    await tap(tester, find.text('Resend code'));
+    expect(sends, 1);
+    expect(find.text('Resend code in 1:00'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('The account card is centered in a phone-sized viewport', (
     tester,
   ) async {

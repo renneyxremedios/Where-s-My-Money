@@ -43,7 +43,7 @@ class _AccountPageState extends State<AccountPage> {
   final password = TextEditingController();
   final confirmation = TextEditingController();
   final code = TextEditingController();
-  final resetCooldowns = <String, ({int minutes, Timer timer})>{};
+  final codeCooldowns = <String, ({int minutes, Timer timer, bool reset})>{};
   var step = _AccountStep.signIn;
   bool busy = false;
   bool showPassword = false, showConfirmation = false;
@@ -72,30 +72,43 @@ class _AccountPageState extends State<AccountPage> {
       });
 
   int resendSeconds(String address) {
-    final cooldown = resetCooldowns[address.toLowerCase()];
+    final cooldown = codeCooldowns[address.toLowerCase()];
     if (cooldown == null || !cooldown.timer.isActive) return 0;
     return cooldown.minutes * 60 - cooldown.timer.tick;
   }
 
   Future<void> requestResetCode(String address) async {
+    if (resendSeconds(address) > 0 &&
+        codeCooldowns[address.toLowerCase()]?.reset == false) {
+      setState(
+        () => errorText = 'Wait a minute before requesting a reset code.',
+      );
+      return;
+    }
     if (resendSeconds(address) == 0) {
       await widget.api!.auth('email-otp/request-password-reset', {
         'email': address,
       });
       if (!mounted) return;
-      final key = address.toLowerCase();
-      final previous = resetCooldowns[key]?.minutes ?? 0;
-      final minutes = previous < 4 ? previous + 1 : 4;
-      final timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-        if (timer.tick >= minutes * 60) timer.cancel();
-        if (step == _AccountStep.resetCode &&
-            email.text.trim().toLowerCase() == key) {
-          setState(() {});
-        }
-      });
-      resetCooldowns[key] = (minutes: minutes, timer: timer);
+      startCooldown(address, reset: true);
     }
     changeStep(_AccountStep.resetCode);
+  }
+
+  void startCooldown(String address, {bool reset = false}) {
+    final key = address.toLowerCase();
+    codeCooldowns[key]?.timer.cancel();
+    final previous = codeCooldowns[key]?.reset == true
+        ? codeCooldowns[key]!.minutes
+        : 0;
+    final minutes = reset ? (previous < 4 ? previous + 1 : 4) : 1;
+    final timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (timer.tick >= minutes * 60) timer.cancel();
+      if (hasCode && email.text.trim().toLowerCase() == key) {
+        setState(() {});
+      }
+    });
+    codeCooldowns[key] = (minutes: minutes, timer: timer, reset: reset);
   }
 
   Future<void> submit() async {
@@ -155,6 +168,7 @@ class _AccountPageState extends State<AccountPage> {
           Navigator.pop(context, user);
         }
       } else if (step == _AccountStep.signUp) {
+        startCooldown(address);
         changeStep(
           _AccountStep.verify,
           message: 'Enter the verification code sent to your email.',
@@ -210,7 +224,7 @@ class _AccountPageState extends State<AccountPage> {
   Future<void> resendCode() async {
     final address = email.text.trim();
     final resettingPassword = step == _AccountStep.resetCode;
-    if (busy || (resettingPassword && resendSeconds(address) > 0)) return;
+    if (busy || resendSeconds(address) > 0) return;
     setState(() {
       busy = true;
       feedback = null;
@@ -226,6 +240,7 @@ class _AccountPageState extends State<AccountPage> {
         'type': 'email-verification',
       });
       if (mounted) {
+        startCooldown(address);
         setState(() => feedback = 'A new verification code was requested.');
       }
     } catch (_) {
@@ -241,7 +256,7 @@ class _AccountPageState extends State<AccountPage> {
 
   @override
   void dispose() {
-    for (final cooldown in resetCooldowns.values) {
+    for (final cooldown in codeCooldowns.values) {
       cooldown.timer.cancel();
     }
     name.dispose();
@@ -388,7 +403,7 @@ class _AccountPageState extends State<AccountPage> {
     final onGuest = widget.onGuest;
     final enteringResetCode = step == _AccountStep.resetCode;
     final settingPassword = step == _AccountStep.reset;
-    final seconds = enteringResetCode ? resendSeconds(email.text.trim()) : 0;
+    final seconds = hasCode ? resendSeconds(email.text.trim()) : 0;
     final countdown =
         '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
     final colors = Theme.of(context).colorScheme;

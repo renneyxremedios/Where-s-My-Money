@@ -18,12 +18,12 @@ class AccountException implements Exception {
 }
 
 class AccountApi {
-  AccountApi({http.Client? client, Uri? origin})
+  AccountApi({http.Client? client, Uri? origin, this.persistent = false})
     : _client = client ?? http.Client(),
       _origin = origin ?? Uri.base;
 
   static AccountApi? forApp() {
-    if (kIsWeb) return AccountApi();
+    if (kIsWeb) return AccountApi(persistent: true);
     const configured = String.fromEnvironment('MONEY_ACCOUNT_ORIGIN');
     const hasOverride = bool.hasEnvironment('MONEY_ACCOUNT_ORIGIN');
     final origin = Uri.tryParse(
@@ -41,6 +41,7 @@ class AccountApi {
       return null;
     }
     return AccountApi(
+      persistent: true,
       origin: origin,
       client: createNativeAccountClient(origin),
     );
@@ -48,6 +49,12 @@ class AccountApi {
 
   final http.Client _client;
   final Uri _origin;
+  final bool persistent;
+  String get scope => 'accounts:${_origin.origin}';
+  List get cookies => savedSession(_client);
+  void setCookies(List value) => restoreSession(_client, value);
+  AccountApi forSession(List value) =>
+      persistent ? (AccountApi.forApp()!..setCookies(value)) : this;
 
   void close() => _client.close();
 

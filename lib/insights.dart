@@ -134,10 +134,28 @@ class _InsightsPageState extends State<InsightsPage> {
       firstDate: DateTime(1900),
       lastDate: flow.horizon,
       initialDateRange: compare ? comparison : custom,
-      builder: (context, child) => DatePickerTheme(
-        data: DatePickerTheme.of(context)
-            .copyWith(rangePickerHeaderHeadlineStyle: lettering(16)),
-        child: child!,
+      builder: (context, child) => SafeArea(
+        child: Dialog(
+          clipBehavior: Clip.antiAlias,
+          constraints: const BoxConstraints(maxWidth: 520, maxHeight: 600),
+          child: LayoutBuilder(
+            builder: (context, bounds) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                size: bounds.biggest,
+                padding: EdgeInsets.zero,
+                viewInsets: EdgeInsets.zero,
+              ),
+              child: DatePickerTheme(
+                data: DatePickerTheme.of(context).copyWith(
+                  rangePickerHeaderHeadlineStyle: lettering(
+                    bounds.maxWidth < 340 ? 13 : 16,
+                  ),
+                ),
+                child: child!,
+              ),
+            ),
+          ),
+        ),
       ),
       helpText: compare ? 'Compare with' : 'Select dates',
     );

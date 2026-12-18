@@ -86,15 +86,16 @@ function validAccountEmail(value) {
 }
 
 async function allowsEmail(env, email, group) {
-  if (!env.AUTH_EMAIL_LIMIT || typeof email !== 'string') return true;
+  const limiter = (group === 'send-code' && env.AUTH_SEND_LIMIT) || env.AUTH_EMAIL_LIMIT;
+  if (!limiter || typeof email !== 'string') return true;
   const address = new TextEncoder().encode(email.trim().toLowerCase());
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', address));
   const key = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
-  return (await env.AUTH_EMAIL_LIMIT.limit({ key: `${group}:${key}` })).success;
+  return (await limiter.limit({ key: `${group}:${key}` })).success;
 }
 
 function authGroup(path) {
-  if (path === requestResetCode || path === 'email-otp/send-verification-otp') return 'send-code';
+  if (path === 'sign-up/email' || path === requestResetCode || path === 'email-otp/send-verification-otp') return 'send-code';
   if ([verifyResetCode, updatePassword, 'email-otp/verify-email'].includes(path)) return 'verify-code';
   return path;
 }

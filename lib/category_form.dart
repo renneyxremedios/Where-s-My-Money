@@ -3,10 +3,24 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart'
+    show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
 import 'ledger.dart';
+
+const photoExtensions = [
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'heic',
+  'heif',
+  'avif',
+  'bmp',
+  'gif',
+];
 
 class CategoryForm extends StatefulWidget {
   const CategoryForm({
@@ -47,12 +61,23 @@ class _CategoryFormState extends State<CategoryForm> {
       imageError = null;
     });
     try {
+      // Keep the photo-library picker on phones. File dialogs get an explicit
+      // list instead of the broad image wildcard.
+      final gallery =
+          !kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.iOS ||
+              defaultTargetPlatform == TargetPlatform.android);
       final selection = await FilePicker.platform.pickFiles(
-        type: FileType.image,
+        type: gallery ? FileType.image : FileType.custom,
+        allowedExtensions: gallery ? null : photoExtensions,
         withData: true,
       );
       if (selection == null) return;
-      final bytes = selection.files.single.bytes;
+      final file = selection.files.single;
+      if (!photoExtensions.contains(file.extension?.toLowerCase())) {
+        throw const FormatException('Choose a photo, not a video or document.');
+      }
+      final bytes = file.bytes;
       if (bytes == null || bytes.length > 10 * 1024 * 1024) {
         throw const FormatException('Choose an image smaller than 10 MB.');
       }
@@ -70,6 +95,9 @@ class _CategoryFormState extends State<CategoryForm> {
         },
       );
       try {
+        if (codec.frameCount != 1) {
+          throw const FormatException('Choose a still photo.');
+        }
         final frame = await codec.getNextFrame();
         try {
           final png = await frame.image.toByteData(

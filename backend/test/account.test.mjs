@@ -127,6 +127,35 @@ test('account API limits auth bodies and handles denied rate-limit decisions', a
   assert.equal(upstream.mock.callCount(), 0);
 });
 
+test('signup, verification and reset share a send quota without blocking verification', async (t) => {
+  const upstream = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  const keys = new Set();
+  const config = {
+    ...mockedEnv,
+    AUTH_SEND_LIMIT: { limit({ key }) {
+      const success = !keys.has(key);
+      keys.add(key);
+      return { success };
+    } },
+  };
+  const post = (path, email) => handleApi(new Request(origin + '/api/auth/' + path, {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  }), config);
+  const address = 'sample@example.test';
+  assert.equal((await post('sign-up/email', address)).status, 200);
+  for (const path of ['email-otp/send-verification-otp', 'email-otp/request-password-reset']) {
+    const denied = await post(path, ' SAMPLE@example.test ');
+    assert.equal(denied.status, 429);
+    assert.equal(denied.headers.get('retry-after'), '60');
+  }
+  assert.equal((await post('email-otp/verify-email', address)).status, 200);
+  assert.equal((await post('email-otp/request-password-reset', 'other@example.test')).status, 200);
+  assert.equal(keys.size, 2);
+  assert.equal(upstream.mock.callCount(), 3);
+});
+
 test('public account access requires a verified email', async (t) => {
   const user = { id: 'test-user', email: 'sample@example.test', emailVerified: false };
   t.mock.method(globalThis, 'fetch', async () => Response.json({ user }));

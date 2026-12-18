@@ -6,6 +6,7 @@
   "compatibility_flags": ["nodejs_compat"],
   "ratelimits": [
     { "name": "AUTH_IP_LIMIT", "namespace_id": "101", "simple": { "limit": 30, "period": 60 } },
+    { "name": "AUTH_SEND_LIMIT", "namespace_id": "103", "simple": { "limit": 1, "period": 60 } },
     { "name": "AUTH_EMAIL_LIMIT", "namespace_id": "102", "simple": { "limit": 8, "period": 60 } }
   ],
   "assets": {

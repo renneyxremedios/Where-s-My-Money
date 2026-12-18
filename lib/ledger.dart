@@ -323,12 +323,27 @@ class IncomeCredit {
     this.location,
     this.personId,
     this.loanId,
+    this.id,
     this.opening = false,
   });
 
   final String title, day;
   final int amount;
   final String? time, moneyType, personId, loanId;
+  final String? id;
+  IncomeCredit identified(String key) => IncomeCredit(
+    title,
+    amount,
+    day,
+    id: key,
+    time: time,
+    moneyType: moneyType,
+    category: category,
+    location: location,
+    personId: personId,
+    loanId: loanId,
+    opening: opening,
+  );
   final bool opening;
   final Category? category;
   final ExpenseLocation? location;
@@ -343,6 +358,7 @@ class IncomeCredit {
     if (location != null) 'location': location!.toJson(),
     if (personId != null) 'personId': personId,
     if (loanId != null) 'loanId': loanId,
+    if (id != null) 'id': id,
     if (opening || title == 'Starting balance') 'opening': opening,
   };
 
@@ -368,6 +384,7 @@ class IncomeCredit {
       moneyType: decodeMoneyType(data['moneyType']),
       personId: data['personId'] as String?,
       loanId: data['loanId'] as String?,
+      id: data['id'] as String?,
       opening:
           data['opening'] as bool? ??
           (allowZero &&
@@ -515,6 +532,7 @@ class Ledger {
     for (final type in standardMoneyTypes) type.toLowerCase(): type,
     for (final type in [
       ...additions.map((credit) => credit.moneyType),
+      ...income.map((credit) => credit.moneyType),
       ...entries.map((expense) => expense.moneyType),
     ].whereType<String>())
       if (!standardMoneyTypes.any(
@@ -523,29 +541,30 @@ class Ledger {
         type.toLowerCase(): type,
   }.values.toList();
 
-  Map<String, int> get addedMoneyByType {
-    final names = {for (final type in moneyTypes) type.toLowerCase(): type};
+  // Older ledgers may have funds without individual deposit records.
+  int get earlierFunds =>
+      (funds ?? 0) -
+      additions.fold<int>(0, (sum, credit) => sum + credit.amount);
+
+  Map<String, int> get balanceByType {
+    final types = moneyTypes;
+    final names = {for (final type in types) type.toLowerCase(): type};
     final totals = <String, int>{};
-    var recordedTotal = 0;
-    for (final credit in additions) {
-      final type = names[credit.moneyType?.toLowerCase()] ?? defaultMoneyType;
-      totals.update(
-        type,
-        (sum) => sum + credit.amount,
-        ifAbsent: () => credit.amount,
-      );
-      recordedTotal += credit.amount;
+    void apply(String? type, int amount) {
+      final name = names[type?.toLowerCase()] ?? defaultMoneyType;
+      totals[name] = (totals[name] ?? 0) + amount;
     }
-    final olderFunds = (funds ?? 0) - recordedTotal;
-    if (olderFunds > 0) {
-      totals.update(
-        defaultMoneyType,
-        (sum) => sum + olderFunds,
-        ifAbsent: () => olderFunds,
-      );
+
+    final earlier = earlierFunds;
+    if (earlier != 0) apply(defaultMoneyType, earlier);
+    for (final credit in additions.followedBy(income)) {
+      apply(credit.moneyType, credit.amount);
+    }
+    for (final expense in entries) {
+      if (expense.counted) apply(expense.moneyType, -expense.amount);
     }
     return {
-      for (final type in moneyTypes)
+      for (final type in types)
         if (totals.containsKey(type)) type: totals[type]!,
     };
   }
@@ -633,7 +652,9 @@ class Ledger {
     if (replacement == null) {
       updated.removeAt(index);
     } else {
-      updated[index] = replacement;
+      updated[index] = original.id == null
+          ? replacement
+          : replacement.identified(original.id!);
     }
     if (additionIndex < 0) return _copy(income: updated);
     final nextFunds = funds! - original.amount + (replacement?.amount ?? 0);
@@ -679,7 +700,10 @@ class Ledger {
     }
     return _copy(
       funds: next,
-      additions: [credit, ...additions],
+      additions: [
+        credit.id == null ? credit.identified(newId()) : credit,
+        ...additions,
+      ],
     )._checkReceivables();
   }
 
@@ -714,19 +738,35 @@ class Ledger {
     final nextSchedules = <PaymentSchedule>[];
     final newExpenses = <Expense>[];
     final newIncome = <IncomeCredit>[];
+    final posted = {
+      for (final entry in entries) entry.id,
+      for (final credit in income) credit.id,
+    };
     for (final schedule in schedules) {
       PaymentSchedule? pending = schedule;
       while (pending != null && !pending.nextDate.isAfter(cutoff)) {
         final date = pending.nextDate;
         final day = dayKey(date);
+        final key = 'plan:${pending.id}:$day';
+        if (posted.contains(key) || posted.contains('$key:0')) {
+          pending = pending.advance(date);
+          continue;
+        }
         final category = pending.category;
         if (category == null) {
-          newIncome.add(IncomeCredit(pending.title, pending.amount, day));
+          newIncome.add(
+            IncomeCredit(
+              pending.title,
+              pending.amount,
+              day,
+              id: 'plan:${pending.id}:$day',
+            ),
+          );
         } else {
-          for (final item in pending.items) {
+          for (final (index, item) in pending.items.indexed) {
             newExpenses.add(
               Expense(
-                id: newId(),
+                id: 'plan:${pending.id}:$day:$index',
                 amount: item.amount,
                 category: category,
                 note: '${pending.title} · ${item.name}',

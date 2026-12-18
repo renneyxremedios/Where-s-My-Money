@@ -31,7 +31,7 @@ The app opens to sign-in for signed-out users. Choose **Continue as guest** to u
 
 The privacy policy is available from sign-in and **Me**. On a configured account server, use **Me → Delete account** to remove your account and cloud ledger. Export a backup first if you want a copy.
 
-Android debug and release builds use https://wheres-my-money.financemgr.workers.dev for accounts. Run `flutter run` with your Android emulator selected. The hosted web app uses its own origin. To override the Android endpoint or enable accounts on iOS or Windows, add `--dart-define=MONEY_ACCOUNT_ORIGIN=https://your-host.example` to the Flutter command. An explicit empty value selects guest-only mode. Native sessions last for the current app process. Keep Neon credentials on the server. [Neon and hosting setup](backend/README.md)
+Android debug and release builds use https://wheres-my-money.financemgr.workers.dev for accounts. Run `flutter run` with your Android emulator selected. The hosted web app uses its own origin. To override the Android endpoint or enable accounts on iOS or Windows, add `--dart-define=MONEY_ACCOUNT_ORIGIN=https://your-host.example` to the Flutter command. An explicit empty value selects guest-only mode. Signed-in accounts cache encrypted records and allow seven days of offline access after online verification. Use Me to review pending changes and conflicts. Keep Neon credentials on the server. [Neon and hosting setup](backend/README.md)
 
 From this project on Windows, with Flutter 3.50.1 available, run these commands in PowerShell.
 

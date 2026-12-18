@@ -344,7 +344,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
         time: entryTime,
         counted: isReceivable || (widget.expense?.counted ?? widget.counted),
         fromPlan: widget.expense?.fromPlan ?? false,
-        moneyType: widget.quick ? null : moneyType,
+        moneyType: moneyType,
         personId: isReceivable ? personId : null,
       ),
     );
@@ -377,6 +377,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
         time: timeKey(now),
         counted: true,
         personId: person.id,
+        moneyType: moneyType,
       ),
     ));
   }
@@ -518,15 +519,10 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
         child: DropdownButton<String>(
           key: const Key('receivable-loan'),
           value: loanSelection,
-          isDense: true,
+          itemHeight: null,
           isExpanded: true,
           hint: const Text('Choose a loan'),
           disabledHint: const Text('No outstanding loans'),
-          selectedItemBuilder: (_) => [
-            if (allowsOriginalAllocation) const Text('Original allocation'),
-            for (final loan in loans)
-              Text(label(loan), overflow: TextOverflow.ellipsis),
-          ],
           items: [
             if (allowsOriginalAllocation)
               const DropdownMenuItem(
@@ -543,6 +539,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
                     Text(label(loan), overflow: TextOverflow.ellipsis),
                     Text(
                       [
+                        loan.expense.moneyType ?? defaultMoneyType,
                         DateFormat.yMMMd().format(
                           DateTime.parse(loan.expense.day),
                         ),
@@ -955,7 +952,7 @@ class _EntryFormState extends State<EntryForm> with WidgetsBindingObserver {
           ],
           const SizedBox(height: 18),
           amountEntry(),
-          if (!widget.quick && widget.moneyTypes != null) ...[
+          if (widget.moneyTypes != null) ...[
             const SizedBox(height: 16),
             moneyTypeEntry(),
           ],

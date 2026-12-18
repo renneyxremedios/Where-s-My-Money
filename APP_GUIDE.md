@@ -94,17 +94,27 @@ This is an example of separating business rules from I/O. Most tests can supply 
 
 ## 6. How local storage and offline use work
 
-### Native iPhone
+### Signed-in accounts
+
+Sign in online and let the ledger load once on each device. The app saves edits in encrypted storage on that device immediately. Tap the cloud icon or open **Me** to see pending changes, the last completed sync, and the offline access deadline. Use **Sync now** to retry. When two devices change the same record, use **Resolve conflicts** to choose which version to keep. Incompatible linked records can require choosing one complete ledger.
+
+You can work offline for seven days after the last successful online verification. After that, reconnect to verify your session or sign in again. **Me → Switch account** opens eligible profiles without an extra PIN or biometric check. Anyone using your unlocked app can access those profiles. Signing out removes access and keeps unsynced edits encrypted until the same account signs in again.
+
+Keep the app open or reopen it after reconnecting to finish syncing. Android also requests background uploads, which the system may delay. On the web, the browser has one active server session, so switching profiles may require signing in again to sync. Check for **All changes synced** before clearing site data, uninstalling, or changing devices. A change still waiting to upload exists only on this device.
+
+### Guest storage by platform
+
+#### Native iPhone
 
 [storage.dart](lib/storage.dart) selects the platform adapter using a conditional export. On iPhone, [storage_native.dart](lib/storage_native.dart) calls the `read` and `write` methods on the `app.wheresmymoney/ledger` channel. [AppDelegate.swift](ios/Runner/AppDelegate.swift) handles those calls, checks the expected snapshot, and writes the new JSON file atomically. [SharedLedger.swift](ios/SharedLedger.swift) resolves the shared path for both the app and the extension. [Shared.entitlements](ios/Shared.entitlements) grants both the same App Group.
 
 After a save, the app asks WidgetKit to reload. [MoneyWidget.swift](ios/MoneyWidget/MoneyWidget.swift) reads the shared file, calculates a summary for now and another for local midnight, and provides them to WidgetKit. iOS determines when a requested refresh appears. The widget uses SwiftUI views even though the main app uses Flutter. The tapped widget opens `wheresmymoney:///today`, which the app handles as the Today route.
 
-### Android and Windows
+#### Android and Windows
 
 [storage_native.dart](lib/storage_native.dart) uses `path_provider` to locate each platform’s application support directory. [storage_file.dart](lib/storage_file.dart) locks a separate lock file, compares the stored ledger to the starting snapshot, then swaps in a flushed file from the same directory. The same Flutter screens and backup schema serve both platforms. [README.md](README.md#android-and-windows) gives the build commands and output locations.
 
-### Web and the Safari Home Screen app
+#### Web and the Safari Home Screen app
 
 [storage_browser.dart](lib/storage_browser.dart) calls the JavaScript adapter in [web/storage.js](web/storage.js). The adapter keeps one record in the IndexedDB database `wheres-my-money`, in the `ledger` store under the `current` key. The read, compare, and replace for a write occur inside a single read-write transaction.
 
